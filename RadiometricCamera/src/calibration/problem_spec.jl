@@ -22,7 +22,7 @@ end
     refinement_structure(settings, route; smoothness = nothing) -> (; kw, blocks)
 
 THE refinement's LM problem, derived once from the options: `blocks` (`_lm_blocks`: which blocks are solved) and `kw`, the keywords
-of the route's builder and LM (`lm_route`: `build_problem` / `_lm_views!` per view, `build_problem_grid` / `_lm_tiles!` per tile): the held blocks as `fixed` (`:grid` the
+of the route's builder and LM (`lm_route`: `_build_problem` / `_lm_views!` per view, `_build_problem_grid` / `_lm_tiles!` per tile): the held blocks as `fixed` (`:grid` the
 per-view route's `:distortion`; `:material` whenever "material" is in `fixed` — the builders hold Θ_m alone inside a block that
 stays variable for its free surface parameters, `_hold_material`, as `_material_rides` reports it), the
 surface's holds from `fixed`, the model's structure (`_lm_structure`) and the grid smoothness `smoothness` (the LM's `damping`, the
@@ -36,7 +36,7 @@ function refinement_structure(settings::CalibrationSettings, route::LmRoute; smo
     smoothness === nothing || (kw = (; kw..., smoothness))
     return (; kw, blocks)
 end
-# the route's builder keywords: the per-view route names the lens block `:distortion` (`build_problem`), the per-tile route `:grid`
+# the route's builder keywords: the per-view route names the lens block `:distortion` (`_build_problem`), the per-tile route `:grid`
 function _route_kw(::PerViewRoute, held, settings::CalibrationSettings)
     st = _lm_structure(settings)
     return (; fixed = (Tuple(k === :grid ? :distortion : k for k in held)..., _lm_surface_holds(settings)...),

@@ -48,7 +48,7 @@ function lens_free(c::_PixelCamera; fixed = ())
     return names, held
 end
 lens_free(lens; kwargs...) =
-    throw(ArgumentError("$(nameof(typeof(lens))): a grid lens has no per-view lens block; use the per-tile grid route (build_problem_grid / _lm_tiles!)"))
+    throw(ArgumentError("$(nameof(typeof(lens))): a grid lens has no per-view lens block; use the per-tile grid route (_build_problem_grid / _lm_tiles!)"))
 
 """
     lens_manifold(camera; fixed = ()) -> SubsetManifold
@@ -524,7 +524,7 @@ end
 
 `work()` with the calibration problem `bundle` (a [`CalibrationBundle`](@ref), its variables in `vectors`: `_register_window!`)
 registered on the data `f` (at the parameters `θ`), and unregistered on exit whatever `work` does — the one teardown of `_lm_views!`,
-`_lm_tiles!` and the grid smoothness's weight selection. A grid problem (`idx`, `build_problem_grid`'s indices) its view batches
+`_lm_tiles!` and the grid smoothness's weight selection. A grid problem (`idx`, `_build_problem_grid`'s indices) its view batches
 (`_register_grid_problem!`); with `concurrent` its blocks in the window (`_register_window!`: the views of a per-view problem, the tiles
 of a grid problem).
 """
@@ -689,7 +689,7 @@ _hold_material(blocks_held, rides::Bool) =
     :material in blocks_held && rides ? ((:material,), Tuple(k for k in blocks_held if k !== :material)) : ((), Tuple(blocks_held))
 
 """
-    build_problem(f::CalibrationData, θ::CalibrationParameters; fixed = (), height_degree = 0, inplane = false) -> (problem::CalibrationBundle, idx)
+    _build_problem(f::CalibrationData, θ::CalibrationParameters; fixed = (), height_degree = 0, inplane = false) -> (problem::CalibrationBundle, idx)
 
 The per-view LM problem at the state `s`: a [`CalibrationBundle`](@ref) (VisualGeometryToolkitCore's block contract, solved by its
 `LevenbergMarquardt`) with one pose
@@ -700,12 +700,12 @@ while a free surface parameter rides the block (`_hold_material`) —, the surfa
 names (`SURFACE_HOLDS`: `:height`, `:inplane`) are
 held at their start, and its other entries hold the lens model's parameters by
 Core's names in the lens block (`lens_free`; `(:cx, :cy, :k3)`, `:aspect` the aspect f_y/f_x); an entry that is none of these is an
-`ArgumentError`. A lens with no free parameter is held. The model's structure (as the grid route's `build_problem_grid`): with
+`ArgumentError`. A lens with no free parameter is held. The model's structure (as the grid route's `_build_problem_grid`): with
 `height_degree > 0` the material block carries the board warping's `HEIGHT_NC` nodal heights (`MaterialVar{Float64, HEIGHT_NC}`:
 HEIGHT_NFREE free parameters, h = h₀ + B y with `B = height_basis(f.board)`); with `inplane` the in-plane print error `(a, u)` of
 the surface (Core's `Aspect ∘ Skew`, two dual-number columns) — each unless `fixed` holds it.
 """
-function build_problem(f::CalibrationData, θ::CalibrationParameters{N}; fixed = (), height_degree::Integer = 0,
+function _build_problem(f::CalibrationData, θ::CalibrationParameters{N}; fixed = (), height_degree::Integer = 0,
                        inplane::Bool = false) where {N}
     K = n_views(θ)
     vv = VgtkCore.restrict(VgtkCore.ParameterManifold(θ.camera.vignetting), vignetting_basis(f, θ))   # Θ_v: Core's LinearSubspaceManifold
@@ -732,7 +732,7 @@ end
 """
     CalibrationBundle(variables, blocks, free, decode)
 
-A calibration LM's problem — `build_problem`'s (per view) and `build_problem_grid`'s (per tile): its NLLSsolver variables (the poses,
+A calibration LM's problem — `_build_problem`'s (per view) and `_build_problem_grid`'s (per tile): its NLLSsolver variables (the poses,
 the lens or the grid's patches, focus, aperture, material, vignetting, lighting), its residual blocks (a view's or a tile's, the
 smoothness rows), the free mask `free` over the variables (a held block: NLLSsolver's unfixed mask) and `decode`, the route's reading
 of a variable vector into the parameters it encodes (`vars -> (camera, poses, mat, surface, light)`). A bundle of
@@ -829,7 +829,7 @@ Everything needed to re-render the state later (`camera, poses, mat, surface, li
 """
     _free_mask!(free, idx, fixed; lens_key, lens_idx) -> free
 
-Clears in the free mask `free` every block `fixed` names (`build_problem`'s and `build_problem_grid`'s one mask): `:poses`, the lens
+Clears in the free mask `free` every block `fixed` names (`_build_problem`'s and `_build_problem_grid`'s one mask): `:poses`, the lens
 blocks `lens_idx` under `lens_key` (`:distortion` per view, `:grid` per tile), `:focus`, `:aperture`, `:material`, `:vignetting` and
 `:lighting`; another name is an `ArgumentError`.
 """
@@ -877,9 +877,9 @@ end
 Levenberg–Marquardt over all parameter blocks but those `fixed` names (of `(:poses, :distortion, :focus, :aperture, :material,
 :vignetting, :lighting)`), the surface parameters it names (`:height`, `:inplane`) and the lens block's parameters `fixed` names by
 Core's parameter names (`lens_free`; default none: every parameter but the skew is free; `:aspect` ties the focal lengths): one
-holding keyword (`build_problem`, with the model's structure `height_degree` and `inplane`). `callback(state)` (Core's contract,
+holding keyword (`_build_problem`, with the model's structure `height_degree` and `inplane`). `callback(state)` (Core's contract,
 `state.u` the iterate's decoded estimate `(; camera, poses, mat, surface, light)`) sees every iteration and `trace` collects the
-per-iteration snapshots (`_lm_callback`, as `_lm_tiles!`). The solve is VisualGeometryToolkitCore's one LM, its `LevenbergMarquardt` on `build_problem`'s
+per-iteration snapshots (`_lm_callback`, as `_lm_tiles!`). The solve is VisualGeometryToolkitCore's one LM, its `LevenbergMarquardt` on `_build_problem`'s
 `CalibrationBundle` (`_solve_bundle!`) at the optimizer's `damping` under the solve's `stops` (Core's `LmStops`, their residual resolution the state's: `_lm_stops`) — the RELATIVE cost decrease `ftol`, the
 relative step test `xtol_rel` and the absolute step max-norm `xtol`; no absolute cost decrease test — the cost is in the photographs' squared units, dimensionless when the rows
 are whitened (a two-view 32 × 32 fixture starts at ≈ 2e-4), so an absolute threshold of 1e-12 stopped the solver with the aperture, μ and the lighting still drifting together
@@ -888,7 +888,7 @@ along a flat direction. Returns the LM's `FitResult` (`retcode`, a `ReturnCode`:
 """
 function _lm_views!(f::CalibrationData, θ::CalibrationParameters; stops::VgtkCore.LmStops, damping::VgtkCore.LmDamping, fixed = (), verbose::Bool = false,
                     trace = nothing, trace_meta = (;), callback = nothing, height_degree::Integer = 0, inplane::Bool = false)
-    bundle, idx = build_problem(f, θ; fixed, height_degree, inplane)
+    bundle, idx = _build_problem(f, θ; fixed, height_degree, inplane)
     callback = _lm_callback(f, θ, idx, _extract_variables; trace, trace_meta, callback, verbose)
     _reset_scrubbed!(f.run)
     try                                                    # (Core's stall postcondition runs inside, the views still concurrent)

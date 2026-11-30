@@ -69,10 +69,10 @@ One linearization of a block (a view; in the grid route a view's batch, then its
 | rows `_jacobian_row!` | F64 | assembles the block's J (columns × rows) and r on the device: scatter, focus chain, patch fan-out, parts through the gauge basis, heights through their basis, whitening | all of the above |
 | products | F64 | `J r`, `J Jᵀ` on the backend; `ncol` and `ncol²` values to the host; the column map T (charts, ties, held nodes) applied there | J, r |
 
-- **Per-view route** (`_lm_views!`, `build_problem`): one `PerViewResidual` per photograph, 7 variable blocks. The views
+- **Per-view route** (`_lm_views!`, `_build_problem`): one `PerViewResidual` per photograph, 7 variable blocks. The views
   of an iteration run ahead of NLLSsolver's requests on pooled device workers (`_windowed`; width from the kernel's
   occupancy and the free memory).
-- **Per-tile route** (`_lm_tiles!`, `build_problem_grid`): the lens is a spline grid, its parameters 5 × 5 patches of
+- **Per-tile route** (`_lm_tiles!`, `_build_problem_grid`): the lens is a spline grid, its parameters 5 × 5 patches of
   nodes; one `PerTileResidual` per image tile (10 blocks: pose, 4 patches, focus, r, material, V, light). A view's
   kernels run once for the whole view (`_view_batch!`, memoized by the variables' identity); each tile then runs the row
   kernel on its pixels and its own products.
@@ -456,7 +456,7 @@ the same job as the branch where a table says so. The records of the measurement
 
 | # (section 6) | Outcome |
 |---|---|
-| 2 (re-centred Float32 geometry) | **not started; needs VisualRadiometryToolkitCore.** The board point, the chart position `chart(board, 𝐱)` and the texture and edge-map lookups are VisualRadiometryToolkitCore's (`TexturedTarget`, `chart`, `printed_albedo`, the edge map); a re-centred evaluation needs their forms at a local origin (an anchor's chart position in Float64 and the Float32 offset's image under the chart's linear part; a texel base index plus a Float32 fraction). Writing those in RC would copy the board's chart. Proposed upstream: `chart_offset(board, 𝐱₀, δ)` and the albedo / edge lookups at `(𝐛₀, δ𝐛)`, then RC's kernels take `𝐱 = 𝐱₀ + δ` with `𝐱₀` each pixel's chief-ray hit in Float64. The gate (`experiments/test/pipeline/jacobian_parity.jl`, 0.4 % stacked and per tile; 0.44 % in a tile with Float64 rays and the Float32 estimator, 2026-11-11) is therefore not re-measured. |
+| 2 (re-centred Float32 geometry) | **not started; needs VisualRadiometryToolkitCore.** The board point, the chart position `chart(board, 𝐱)` and the texture and edge-map lookups are VisualRadiometryToolkitCore's (`TexturedTarget`, `chart`, `printed_albedo`, the edge map); a re-centred evaluation needs their forms at a local origin (an anchor's chart position in Float64 and the Float32 offset's image under the chart's linear part; a texel base index plus a Float32 fraction). Writing those in RC would copy the board's chart. Proposed upstream: `chart_offset(board, 𝐱₀, δ)` and the albedo / edge lookups at `(𝐛₀, δ𝐛)`, then RC's kernels take `𝐱 = 𝐱₀ + δ` with `𝐱₀` each pixel's chief-ray hit in Float64. The gate (`RadiometricCamera/bin/jacobian_parity.jl`, 0.4 % stacked and per tile; 0.44 % in a tile with Float64 rays and the Float32 estimator, 2026-11-11) is therefore not re-measured. |
 | 3 (Core 3.3) | Core 0.12 carries b (`intersection_at`), d (`_launch_rows_on!` with `OnBackend(be; workgroupsize)`) and g (`_matvec!`, its CUDA one-column gemm). RC adopts d and g (`_launch_pixel_rows!` and the extension's `_rows_times` removed); b measured and not adopted (7.2: slower on the device). |
 | 4 (texture solve) | `page_solves` hands Core's `cgls` the Jacobi diagonal `diag(AᵀA) + λ diag(DᵀD)` for λ > 0 only (`column_sumsq`); the unregularised solve is ill-posed and stays unpreconditioned. 7.3. |
 | 5 (focus-ab) | done before this round (the sensor-grid thin plate spline; kinds C/D and B removed). The A/B's table is 7.5. |

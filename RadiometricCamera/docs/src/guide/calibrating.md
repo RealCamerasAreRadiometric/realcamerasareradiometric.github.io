@@ -43,8 +43,8 @@ fit.u.camera                                                                    
 A SplineLens camera (the generic grid model) is refined per tile, any other camera per view in its own parameters. The device is
 the data's (`CalibrationPhotographs(geometry, photographs; run, settings, device)`; [`default_backend`](@ref) by default).
 A run's outputs are its driver's (ruling R1): the per-iteration checkpoints and the optimizer's log are the `callback` the driver
-hands the refinement's solve from the started problem ([`compute_calibration_start`](@ref RadiometricCamera.compute_calibration_start):
-`prob = RadiometricCamera.compute_calibration_start(alg, data)`; [`calibration_checkpoints`](@ref RadiometricCamera.calibration_checkpoints):
+hands the refinement's solve from the started problem (the calibration's `init`, its cache's started problem:
+`prob = init(EstimationProblem(CalibrationEstimate, data), alg).cache.prob`; [`calibration_checkpoints`](@ref RadiometricCamera.calibration_checkpoints):
 `solve(prob, alg.refinement; stops, callback = RadiometricCamera.calibration_checkpoints(prob, run))`, Core's
 `callback(state::LmIterationState)` contract), and a resume is a problem built from a finished state ([`load_calibration_state!`](@ref RadiometricCamera.load_calibration_state!)).
 `JULIA_NUM_THREADS=auto`: the CPU backend is multithreaded over pixels.
@@ -79,7 +79,7 @@ refused.
 Its stages are the API: [`read_calibration`](@ref) reads the TOML, [`start_geometry`](@ref) reads the front end's geometric
 calibration through VisualGeometryToolkitIO, the calibration's `init` lifts it into the refinement's problem (the masks, the
 photographs' observations, the closed-form start: `init(EstimationProblem(CalibrationEstimate, CalibrationPhotographs(geometry, photographs; run, settings)),
-algorithm; stops)` — its started problem alone [`compute_calibration_start`](@ref RadiometricCamera.compute_calibration_start) — the refinement stage's `init` — an `EstimationCache` of a [`CalibrationCache`](@ref) of `RefineProblem(f, u0)`: the data [`CalibrationData`](@ref), its
+algorithm; stops)` — its started problem the cache's `c.cache.prob` — the refinement stage's `init` — an `EstimationCache` of a [`CalibrationCache`](@ref) of `RefineProblem(f, u0)`: the data [`CalibrationData`](@ref), its
 `calibration_settings` the problem's structure, and the parameters [`CalibrationParameters`](@ref)), [`save_calibration_start`](@ref) writes it as a start record
 (`bin/refine.jl --stage=start`), [`load_calibration_start`](@ref) builds the refinement's problem from one (`--start=<dir>`),
 [`load_calibration_state!`](@ref RadiometricCamera.load_calibration_state!) continues it from a finished state (`resume.state`; `sweep = resume.sweep` the driver's closed-form

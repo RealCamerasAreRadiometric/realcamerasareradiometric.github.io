@@ -188,7 +188,7 @@ system `JᵀJ`, `Jᵀr` of the per-tile data residuals over the columns of the g
 focus, aperture, material, vignetting, lighting) held where they are, so it is the criterion of the grid's own update — and the
 unit-weight smoothness's `DᵀD` over the same columns (its residual is zero at the start, its reference d̂₀ the start). `λ = w² =
 β Σϕ² / N / m̄` (the smoothness's row weight squared), so β is the same normalized weight `[grid.smoothness] weight` states. The problem is
-`build_problem_grid(f, θ; patch, smoothness, build_kwargs...)`, the LM's own; one Jacobian evaluation of every tile and one
+`_build_problem_grid(f, θ; patch, smoothness, build_kwargs...)`, the LM's own; one Jacobian evaluation of every tile and one
 dense generalized eigendecomposition of the free columns (O(n³) in their number: 2 per present node, up to 2·7875 for a 105 × 75
 grid). `(nothing, nothing)` for none; a smoothness of a stated weight β (not `GeneralizedCrossValidation()`) is an `ArgumentError`, before
 the linearization. `selection` is `_gcv_selection`'s record plus the counts of the linearization.
@@ -203,7 +203,7 @@ function select_grid_smoothness_weight(f::CalibrationData, θ::CalibrationParame
     alg isa VgtkEstimation.GeneralizedCrossValidation || throw(ArgumentError(
         "select_grid_smoothness_weight: the smoothness's weight is β = $alg, not GeneralizedCrossValidation(): nothing to select"))
     p1 = GridSmoothness(unit.type, unit.rows, unit.d0, 1.0, unit.β, unit.m̄)       # row weight 1: its Gauss–Newton block is DᵀD
-    problem, idx = build_problem_grid(f, θ; patch, smoothness = p1, build_kwargs...)
+    problem, idx = _build_problem_grid(f, θ; patch, smoothness = p1, build_kwargs...)
     free_blocks = sort(setdiff(vec(idx.patches), idx.dependent_patches))
     # the Gauss–Newton systems of the per-tile data and of the unit-weight smoothness over the free patch blocks, every
     # other block held: Core's linearization of the bundle (NLLSsolver's visit order; the tiles of a view evaluated in one

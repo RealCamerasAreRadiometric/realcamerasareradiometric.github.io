@@ -123,7 +123,7 @@ end
 end
 
 @testitem "photosites: the device evaluates the same residual" tags = [:gpu] setup = [RCFixtures, RCGPU, PhotositeScene] begin
-    using RadiometricCamera: build_problem, PerViewResidual
+    using RadiometricCamera: _build_problem, PerViewResidual
     import CUDA
     using CUDA: CUDABackend
     require_gpu()
@@ -137,7 +137,7 @@ end
         s_gpu = calibration_problem(f.board, f.st, f.camera_t, f.poses, f.mat_t, light_κ, [p[1] for p in ph]; masks, channel = 2,
                                  backend = CUDABackend(; always_inline = true))
         @test s_gpu.f.px == s_cpu.f.px                                                         # the same green photosites
-        prob_c, _ = build_problem(s_cpu.f, s_cpu.u0); prob_g, _ = build_problem(s_gpu.f, s_gpu.u0)
+        prob_c, _ = _build_problem(s_cpu.f, s_cpu.u0); prob_g, _ = _build_problem(s_gpu.f, s_gpu.u0)
         rc = filter(c -> c isa PerViewResidual{9}, prob_c.blocks)[1]; rg = filter(c -> c isa PerViewResidual{9}, prob_g.blocks)[1]
         r_c = RC.NLLSsolver.computeresidual(rc, RC.NLLSsolver.getvars(rc, prob_c.variables)...)
         r_g = RC.NLLSsolver.computeresidual(rg, RC.NLLSsolver.getvars(rg, prob_g.variables)...)

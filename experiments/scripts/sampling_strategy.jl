@@ -512,7 +512,7 @@ function record_rows()
                 P = VgtkIO.read_record(joinpath(product_dir(rp), "parameters.json"); allownan = true)
                 it = Int(P.iterations); sec = Float64(P.seconds)
                 row["refine"] = Dict{String, Any}("iterations" => it, "seconds" => sec, "s_per_iteration" => it > 0 ? sec / it : NaN, "retcode" => String(P.retcode),
-                                                  "stopped" => String(P.stopped), "folds" => plain(get(P, :calibrated_folds, nothing)))
+                                                  "stop_rule" => String(P.stop_rule), "folds" => plain(get(P, :calibrated_folds, nothing)))
                 ref_s = get(CFG["runtime"]["reference_s_per_iteration"], c, nothing)
                 row["refine"]["regression"] = ref_s !== nothing && it > 0 && sec / it > CFG["runtime"]["regression_factor"] * ref_s
                 row["focus"] = focus_metrics(product_dir(rp))

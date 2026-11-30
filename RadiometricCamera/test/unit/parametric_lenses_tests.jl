@@ -2,7 +2,7 @@
 # 14-coefficient model with tilt and of a random fisheye model), Core's pixel cameras over them, AD through the inverses, and the per-view
 # LM with an 18-coordinate lens block (Jacobian vs finite differences, the GPU path in gpu_tests.jl).
 @testitem "Kannala–Brandt / 14-coefficient lenses (cv2, parametric LM)" setup = [RCFixtures] begin
-    using RadiometricCamera: build_problem, compute_mask, cost, Focus, FocusSpline, in_domain, lens_type_name, load_lens,
+    using RadiometricCamera: _build_problem, compute_mask, cost, Focus, FocusSpline, in_domain, lens_type_name, load_lens,
                              load_model, load_parametric_lens, Material, PerViewResidual, TexturedTarget, render_view,
                              RenderSettings, _lm_views!, save_lens, sphere_radius, View, chief_ray
     using StaticArrays, LinearAlgebra, Statistics, ForwardDiff
@@ -108,10 +108,10 @@
     @test all(count(m) > 100 for m in masks)
     targets = [render_view(k, camera_t, poses[k], mat_t, light_t, board, st, masks[k]) for k in 1:2]
     s = calibration_problem(board, st, camera_t, poses, mat_t, light_t, targets; masks)
-    prob, idx = build_problem(s.f, s.u0)
+    prob, idx = _build_problem(s.f, s.u0)
     dv = prob.variables[idx.distortion]
     @test dv isa VgtkCore.SubsetManifold && Int(RC.NLLSsolver.nvars(dv)) == 18 && free_names(dv) == filter(!=(:skew), VgtkCore.parameter_names(VgtkCore.model(lens_t)))
-    @test_throws ArgumentError build_problem(s.f, s.u0; fixed = (:k7,))
+    @test_throws ArgumentError _build_problem(s.f, s.u0; fixed = (:k7,))
     lay = RC._jacobian_layout(RC.static(127), 9, 4, 15, 16, 9, 18)                 # 15 free vignetting directions of 16 nodes (the hard pin)
     @test lay.off_d == 6 && lay.off_f == 24 && lay.off_m == 28 && lay.off_r == 36 && lay.P == 37 && lay.ncol == 6 + 18 + 9 + 1 + 9 + 15 + 27
     res = filter(c -> c isa PerViewResidual{9}, prob.blocks)[1]
@@ -142,7 +142,7 @@
     end
     # a restricted block and the aspect held (`:aspect` in `fixed`: f_x and f_y move together at their ratio); a few LM iterations from a perturbed lens
     # lower the cost
-    probm, _ = build_problem(s.f, s.u0; fixed = (:cx, :cy, :tx, :ty, :k3, :d, :p, :sx, :sy, :aspect))
+    probm, _ = _build_problem(s.f, s.u0; fixed = (:cx, :cy, :tx, :ty, :k3, :d, :p, :sx, :sy, :aspect))
     dm = probm.variables[idx.distortion]; @test free_names(dm) == (:f, :k1, :k2) && Int(RC.NLLSsolver.nvars(dm)) == 3
     l0, l1 = pinhole_θ(block_camera(dm, lens_t)), pinhole_θ(block_camera(RC.NLLSsolver.update(dm, [1e-3, 0.0, 0.0]), lens_t))
     @test l1[1] ≈ l0[1] * exp(1e-3) && l1[2] / l1[1] ≈ l0[2] / l0[1] && l1[3] == l0[3]

@@ -26,9 +26,10 @@ RadiometricCamera on VisualGeometryToolkitCore 0.14's estimation interface: ever
     `callback` (was `iter_callback(it, cost, camera, poses, mat, surface, light)` and `lm_log`).
   - The checkpoints (`lens_ckpt.json` | `grid_ckpt.json` every 5 iterations; with `io.checkpoint_each` `*_it<N>.json`, `poses_it<N>.json`,
     `state_it<N>.json`) and the LM's per-iteration log are a callback the driver builds, `calibration_checkpoints(prob, run)` (new,
-    public); the live monitor stays the refinement's printed output. It reads the started problem, which a driver obtains from
-    `compute_calibration_start(alg, data) -> RefineProblem(f, u0)` (new, public: the start, what the calibration's `init` refines;
-    no reach into a cache's fields, R22). bin/refine.jl hands the callback to the solve.
+    public); the live monitor stays the refinement's printed output. It reads the started problem, which a driver obtains from the
+    calibration's `init`: `init(EstimationProblem(CalibrationEstimate, data), alg).cache.prob`, the `RefineProblem(f, u0)` its
+    refinement stage was initialized with (the start has one path, `init`; its builder is internal: audit3 NEW-1). bin/refine.jl
+    hands the callback to the solve.
   - A resume is the started problem continued from a finished state in place, `load_calibration_state!(prob, refinement, path;
     sweep = false)` (new, public: the state loaded into `u0`, the vignetting tied to its rule and gauged, the printed edge started,
     then the closed-form sweep by `refinement`'s radiometry when the driver asks, `sweep = resume.sweep`, and always when the
@@ -38,6 +39,21 @@ RadiometricCamera on VisualGeometryToolkitCore 0.14's estimation interface: ever
     the "resumed from" line no longer prints the offset. The LM log's first column is the refinement's iteration across its chunks,
     with the offset (it restarted per chunk).
   - The start writes nothing: `_start_state` no longer requires or creates `io.out` (the driver's, bin/refine.jl).
+- **Breaking: the acceptance audit's third pass (audit3).**
+  - `build_problem` and `build_problem_grid` are internal (`_build_problem`, `_build_problem_grid`): their `(bundle, idx)` return made
+    the bundle's variable layout a public protocol (NEW-3). The LM's bundle type, `CalibrationBundle`, and `tile_costs` stay public.
+    The device-against-CPU Jacobian check moves with them into the package, `bin/jacobian_parity.jl` (was
+    experiments/test/pipeline/jacobian_parity.jl): it builds the per-tile problem with the internal builder and evaluates NLLSsolver's
+    residual protocol on its tiles, no solve; experiments drops its `NLLSsolver` and `Static` dependencies.
+  - `load_session(…; lens = :grid)` keeps the grid start's `FitResult`, `lens_start` (its `retcode` and `stop_rule` the regression's;
+    `nothing` with `lens = :camera`), beside `lens₀`, its `u` (N7). The example prints each grid start's termination record; the
+    benchmark refuses a fixture whose grid start did not succeed.
+  - The GCV selection's record (`_gcv_selection`: the vignetting's and the grid smoothness's, in the start and run records) keeps its
+    solve's termination record, `retcode` and `stop_rule` (their names), beside `β` and the metadata (NEW-4). A record written before
+    holds neither key; no reader requires them.
+  - `rc/run_parameters/v5.0`: the record no longer stores `stopped`, a second stop-rule string beside the termination record
+    (`retcode`, `stop_rule`); `load_pipeline_metrics` no longer returns it. A v4.0 record reads through its version step, the key
+    dropped (read as the `stop_rule` of a record that has none) (NEW-5).
   The same numbers, bit for bit (the golden scenes and tier).
 - **Breaking: configuration version 4: the optimizer's stops are `[levenberg_marquardt.stops]`** (VisualGeometryToolkitCore's table
   of the host LM's stops, decision 11 / C16) and its log is `[io] optimizer_log` (a run's output, the driver's). `RC_CONFIG_VERSIONS`'

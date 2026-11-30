@@ -50,16 +50,21 @@ W₀, H₀ = ds.extent; W, H = Tuple(VgtkCore.extent(ds.lens₀))               
 # resamples it EXACTLY into the grid model on his own lattice (VisualGeometryToolkitCore's SplineLens camera, extended over the sensor, never subdivided),
 # its K the Schöps model's gauge (the pinhole at the pixel imaging the optical axis).
 
-g_schoeps = VgtkCore.solve(VgtkCore.EstimationProblem(VgtkCore.SplineLens, load_camera("schoeps:" * joinpath(EXP, "night_stars", "data", "fx3-fisheye", "schoeps", "intrinsics0.yaml"))),
-                           GridStart(; lattice = DerivedLattice())).u
-@printf("Schöps → grid model %d × %d; central ray %s\n", grid_dims(g_schoeps)..., string(round.(normalize(VgtkCore.backproject(g_schoeps, SVector(VgtkCore.centroid(VgtkCore.Rect(0, 0, W₀, H₀))...))); digits = 4)))
+r_schoeps = VgtkCore.solve(VgtkCore.EstimationProblem(VgtkCore.SplineLens, load_camera("schoeps:" * joinpath(EXP, "night_stars", "data", "fx3-fisheye", "schoeps", "intrinsics0.yaml"))),
+                           GridStart(; lattice = DerivedLattice()))   # a FitResult: the camera `u` and its regression's termination record
+g_schoeps = r_schoeps.u
+@printf("Schöps → grid model %d × %d (%s, %s); central ray %s\n", grid_dims(g_schoeps)..., r_schoeps.retcode, r_schoeps.stop_rule, string(round.(normalize(VgtkCore.backproject(g_schoeps, SVector(VgtkCore.centroid(VgtkCore.Rect(0, 0, W₀, H₀))...))); digits = 4)))
 
 # **(c) Any VisualGeometryToolkitCore lens** (Kannala–Brandt, Brown–Conrady, equidistant, pinhole…) as VisualGeometryToolkitCore's pixel camera: a
 # `BoundedCamera` of `CameraModel(LogicalIntrinsics(K), lens)` with K in pixels of the image, whose parameters are Core's parameter
 # protocol. Sampled into the grid model (`GridStart` of an `ImageLattice`) it is refined per tile — the route below.
 
 kb = VgtkCore.BoundedCamera(VgtkCore.CameraModel(VgtkCore.intrinsics(ds.lens₀), VgtkCore.KannalaBrandt(-0.01, 0.002, 0.0, 0.0)), VgtkCore.extent(ds.lens₀))
-grid_start(camera, G...) = VgtkCore.solve(VgtkCore.EstimationProblem(VgtkCore.SplineLens, camera), GridStart(; lattice = ImageLattice(G...))).u
+function grid_start(camera, G...)    # a start accepts every termination of its regression (GridStart's docstring): its record is printed
+    r = VgtkCore.solve(VgtkCore.EstimationProblem(VgtkCore.SplineLens, camera), GridStart(; lattice = ImageLattice(G...)))
+    @printf("grid start %d × %d: %s (%s)\n", G..., r.retcode, r.stop_rule)
+    return r.u
+end
 g_kb = grid_start(kb, 35, 25)
 @printf("Kannala–Brandt as a pixel camera, sampled into a %d × %d grid: %.2e rad quasi-interpolation error\n", grid_dims(g_kb)..., grid_angular_error(g_kb, kb))
 

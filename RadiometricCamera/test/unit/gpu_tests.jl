@@ -76,7 +76,7 @@ end
 end
 
 @testitem "GPU backend" tags = [:gpu] setup = [RCFixtures, RCGPU, GPUDomainScene] begin
-    using RadiometricCamera: build_problem, compute_mask, cost, Focus, FocusSpline, Material, PerViewResidual, TexturedTarget,
+    using RadiometricCamera: _build_problem, compute_mask, cost, Focus, FocusSpline, Material, PerViewResidual, TexturedTarget,
                              render_all, render_view, RenderSettings, _lm_views!, _update_vignetting!, sphere_radius, View, with_nonlinear,
                              chief_ray, sensor_position
     using StaticArrays, LinearAlgebra, Statistics, ForwardDiff
@@ -117,7 +117,7 @@ end
         @test size(img_dev) == size(targets[1]) && maximum(abs, img_dev .- targets[1]) / maximum(targets[1]) < 2e-3
         @test render_view(1, camera_t, poses[1], mat_t, light_t, board, st, masks[1]; backend = cpu) == targets[1]
         # residual and Jacobian parity
-        prob_c, _ = build_problem(s_cpu.f, s_cpu.u0); prob_g, _ = build_problem(s_gpu.f, s_gpu.u0)
+        prob_c, _ = _build_problem(s_cpu.f, s_cpu.u0); prob_g, _ = _build_problem(s_gpu.f, s_gpu.u0)
         rc = filter(c -> c isa PerViewResidual{9}, prob_c.blocks)[1]; rg = filter(c -> c isa PerViewResidual{9}, prob_g.blocks)[1]
         vc = RC.NLLSsolver.getvars(rc, prob_c.variables); vgg = RC.NLLSsolver.getvars(rg, prob_g.variables)
         r_c = RC.NLLSsolver.computeresidual(rc, vc...); r_g = RC.NLLSsolver.computeresidual(rg, vgg...)
@@ -162,7 +162,7 @@ end
         targets_o = [render_view(k, camera_o, poses[k], mat_t, light_t, board, st, masks_o[k]; backend = cpu) for k in 1:2]
         so_cpu = calibration_problem(board, st, camera_o, poses, mat_t, light_t, targets_o; masks = masks_o, backend = cpu)
         so_gpu = calibration_problem(board, st, camera_o, poses, mat_t, light_t, targets_o; masks = masks_o, backend = CUDABackend())
-        po_c, _ = build_problem(so_cpu.f, so_cpu.u0); po_g, _ = build_problem(so_gpu.f, so_gpu.u0)
+        po_c, _ = _build_problem(so_cpu.f, so_cpu.u0); po_g, _ = _build_problem(so_gpu.f, so_gpu.u0)
         ro_c = filter(c -> c isa PerViewResidual{9}, po_c.blocks)[1]; ro_g = filter(c -> c isa PerViewResidual{9}, po_g.blocks)[1]
         vo_c = RC.NLLSsolver.getvars(ro_c, po_c.variables); vo_g = RC.NLLSsolver.getvars(ro_g, po_g.variables)
         @test vo_g[2] isa VgtkCore.SubsetManifold && Int(RC.NLLSsolver.nvars(vo_g[2])) == 18
@@ -200,7 +200,7 @@ end
         pts_r = [sensor_position(u, v) for (u, v) in sr_fit.f.px[1]]
         @test maximum(abs(sr_fit.u0.camera.vignetting(𝐩) - vig_r(𝐩)) for 𝐩 in pts_r) < 5e-3
         # the LM problem with the radial block on the device: residual parity with the CPU and finite columns
-        probr_c, _ = build_problem(sr_cpu.f, sr_cpu.u0); probr_g, _ = build_problem(sr_gpu.f, sr_gpu.u0)
+        probr_c, _ = _build_problem(sr_cpu.f, sr_cpu.u0); probr_g, _ = _build_problem(sr_gpu.f, sr_gpu.u0)
         rr_c = filter(c -> c isa PerViewResidual{9}, probr_c.blocks)[1]; rr_g = filter(c -> c isa PerViewResidual{9}, probr_g.blocks)[1]
         vr_c = RC.NLLSsolver.getvars(rr_c, probr_c.variables); vr_g = RC.NLLSsolver.getvars(rr_g, probr_g.variables)
         @test maximum(abs, RC.NLLSsolver.computeresidual(rr_c, vr_c...) .- RC.NLLSsolver.computeresidual(rr_g, vr_g...)) < 2e-3

@@ -245,6 +245,7 @@ try
             d = RC.load_session(SES, IMG; lens, focus_init = :board_center, downsample = 8, texture_downsample = 8)
             @test length(d.poses) == length(VIEWS) && d.names == ["train_0$(k).png" for k in eachindex(VIEWS)]
             @test size(d.targets[1]) == (RH ÷ 8, RW ÷ 8, 3)
+            @test lens === :camera ? d.lens_start === nothing : d.lens_start isa VgtkCore.FitResult && d.lens_start.u === d.lens₀   # the grid start's record, propagated
             # the records' world is board 291's frame in metres (the 130 mm board standing in for the render's 2 m one): the loader's
             # consistency is what is tested, not the scale
             @info "load_session" lens focus_distance_m = d.𝔱₀ image_distance_m = d.d_s

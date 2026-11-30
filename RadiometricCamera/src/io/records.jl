@@ -5,7 +5,7 @@
 #
 #   rc/radiometric_camera/v3.1   a CalibratedCamera         {<VisualGeometryToolkitIO's envelope>, <camera body>, "observation_model", "settings"}
 #   rc/radiometric_target/v2.0   a RadiometricTarget        {<VisualGeometryToolkitIO's envelope>, <target body>}
-#   rc/run_parameters/v4.0       a refinement's run         {<VisualGeometryToolkitIO's envelope; units.length "m">, <what the run was given and measured>}
+#   rc/run_parameters/v5.0       a refinement's run         {<VisualGeometryToolkitIO's envelope; units.length "m">, <what the run was given and measured>}
 #   rc/initialization_region/v2.0  the grids' start region  {<VisualGeometryToolkitIO's envelope>, "initialization_region" VisualGeometryToolkitIO's region body} (initialization_region.json)
 #   rc/image_region/v2.0         a capture set's measured image region  {<VisualGeometryToolkitIO's envelope>, "lens_coverage" VisualGeometryToolkitIO's region body, …} (image_region.json)
 #   rc/calibration_state/v3.1    a refinement's state       {<VisualGeometryToolkitIO's envelope>, "camera", "target", "poses", "light", "settings", "observation_model"[, "page_flip"]}
@@ -46,7 +46,7 @@
 """The schema of each RadiometricCamera kind, by its name: the version this package writes and reads (VisualGeometryToolkitIO's envelope). An
 earlier version (an earlier release's, on an earlier envelope) is refused by name: regenerate it."""
 const RECORD_SCHEMAS = (radiometric_camera = "rc/radiometric_camera/v3.1", radiometric_target = "rc/radiometric_target/v2.0",
-                        calibration_state = "rc/calibration_state/v3.1", run_parameters = "rc/run_parameters/v4.0",
+                        calibration_state = "rc/calibration_state/v3.1", run_parameters = "rc/run_parameters/v5.0",
                         # the initialization region of the grid cameras in a directory (initialization_region.json): their start's region
                         initialization_region = "rc/initialization_region/v2.0",
                         # the run's reports (VisualGeometryToolkitIO's `write_record` states every file's schema): the self-check's summary and per-view
@@ -275,7 +275,7 @@ load_radiometric_target(path::AbstractString) = ((r, s) = _read_kind(path, :radi
 """
     save_run_parameters(path, body; provenance = (;))
 
-A refinement's run as an `rc/run_parameters/v4.0` record (VisualGeometryToolkitIO's `write_record`): `body` (the pipeline's
+A refinement's run as an `rc/run_parameters/v5.0` record (VisualGeometryToolkitIO's `write_record`): `body` (the pipeline's
 `_run_parameters`: ASCII snake_case keys, no unit in a key, never a value the model records hold) under VisualGeometryToolkitIO's envelope — its
 lengths are plain metres, the `units` object's `length` "m"; its image quantities COLMAP pixels, the `units` object's `pixel`; the
 rest dimensionless. [`load_run_parameters`](@ref) reads it back.
@@ -288,8 +288,8 @@ end
 """
     load_run_parameters(path) -> record
 
-The `rc/run_parameters/v4.0` record of a refinement ([`save_run_parameters`](@ref)) as VisualGeometryToolkitIO's `read_record` reads it (a v2.0
-or v3.0 record through its version steps, `_run_parameters_v3` and `_run_parameters_v4`); another schema is an `ArgumentError`.
+The `rc/run_parameters/v5.0` record of a refinement ([`save_run_parameters`](@ref)) as VisualGeometryToolkitIO's `read_record` reads it (a v2.0,
+v3.0 or v4.0 record through its version steps, `_run_parameters_v3`, `_run_parameters_v4` and `_run_parameters_v5`); another schema is an `ArgumentError`.
 """
 load_run_parameters(path::AbstractString) = first(_read_kind(path, :run_parameters))
 
@@ -327,7 +327,7 @@ VgtkIO.migrate_schema(::Val{Symbol("rc/run_parameters/v2.0")}, t::AbstractDict) 
 # and a frame's sensor-model `reason` of no record given, VisualGeometryToolkitCore's `ModelReason`, is `NoCharacterization` (the
 # value an earlier Core spelled British). Every other value as stored.
 function _run_parameters_v4(t::AbstractDict)
-    t = Dict{String, Any}(t); t["schema"] = RECORD_SCHEMAS.run_parameters
+    t = Dict{String, Any}(t); t["schema"] = "rc/run_parameters/v4.0"   # v4.0, not the current version: the v5.0 step runs after it
     haskey(t, "sensor_characterisation") && (t["sensor_characterization"] = pop!(t, "sensor_characterisation"))
     models = get(t, "sensor_models", nothing)
     if models isa AbstractVector
@@ -337,6 +337,18 @@ function _run_parameters_v4(t::AbstractDict)
     return t
 end
 VgtkIO.migrate_schema(::Val{Symbol("rc/run_parameters/v3.0")}, t::AbstractDict) = _run_parameters_v4(t)
+
+# ---- the version step of the one termination record (audit3 NEW-5): rc/run_parameters v4.0 → v5.0 --------------------------
+# A v4.0 record stored a second stop-rule string, `stopped` (the last chunk's `StopRule` name, or "no LM iteration"), beside the
+# termination record `retcode`/`stop_rule`. v5.0 holds the termination record alone: `stopped` is dropped, and read as the record's
+# `stop_rule` where a record holds none. Every other value as stored.
+function _run_parameters_v5(t::AbstractDict)
+    t = Dict{String, Any}(t); t["schema"] = RECORD_SCHEMAS.run_parameters
+    stopped = pop!(t, "stopped", nothing)
+    stopped === nothing || haskey(t, "stop_rule") || (t["stop_rule"] = stopped)
+    return t
+end
+VgtkIO.migrate_schema(::Val{Symbol("rc/run_parameters/v4.0")}, t::AbstractDict) = _run_parameters_v5(t)
 # ---- the version step of the region bodies (owner decision 11, VisualGeometryToolkitIO 0.12): rc/initialization_region and rc/image_region v1.0 → v2.0 ----
 # The two kinds embed VisualGeometryToolkitIO's region body, whose polygon stores its star centre under "center" (it was "centre"):
 # VisualGeometryToolkitIO's `migrate_region`, the one step body of an embedding kind, renames it through every intersection's parts.

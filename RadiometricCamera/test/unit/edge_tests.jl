@@ -61,7 +61,7 @@
 end
 
 @testitem "printed edge (distance map)" setup = [RCFixtures, EdgeScene] begin
-    using RadiometricCamera: board_surface, TargetState, build_problem_grid, cost, EDGE_NC, height_on, TexturedTarget, render_all,
+    using RadiometricCamera: board_surface, TargetState, _build_problem_grid, cost, EDGE_NC, height_on, TexturedTarget, render_all,
                              _lm_tiles!, with_edge, with_h
     using VisualRadiometryToolkitCore: edge_albedo, has_sdf
     import VisualGeometryToolkitCore as VgtkCore
@@ -101,13 +101,13 @@ end
     # ---------------------------------------------------------------------------------------------------------------
     # 4. the tile problem on the distance-map board: the printed edge is no parameter of it (the material block: Θ_m and μ)
     s_e = edge_state(edge_s, targets_e)
-    prob_e, idx_e = build_problem_grid(s_e.f, s_e.u0; patch = (5, 5))
+    prob_e, idx_e = _build_problem_grid(s_e.f, s_e.u0; patch = (5, 5))
     tiles_e = RC.tile_costs(prob_e)
     r_e = tiles_e[argmax([length(t.pix) for t in tiles_e])]
     vars_e = collect(RC.NLLSsolver.getvars(r_e, prob_e.variables))
     @test RC.NLLSsolver.nvars(vars_e[8]) == 9 && !any(n -> isdefined(RC, n), (:EDGE_NFREE, :n_fd, :n_edge, :EDGE_FD_H_MM))
-    @test_throws MethodError build_problem_grid(s_e.f, s_e.u0; patch = (5, 5), edge_block = true)   # no such keyword
-    @test_throws ArgumentError build_problem_grid(s_e.f, s_e.u0; patch = (5, 5), fixed = (:edge,))  # nothing of that name to hold
+    @test_throws MethodError _build_problem_grid(s_e.f, s_e.u0; patch = (5, 5), edge_block = true)   # no such keyword
+    @test_throws ArgumentError _build_problem_grid(s_e.f, s_e.u0; patch = (5, 5), fixed = (:edge,))  # nothing of that name to hold
     res_e, J_e = RC.NLLSsolver.computeresjac(RC.static(1023), r_e, vars_e...)
     @test size(J_e) == (3 * length(r_e.pix), 6 + 200 + 9 + 1 + 9 + 15 + 27)   # 15 vignetting columns (the hard pin)
     @test res_e ≈ RC.NLLSsolver.computeresidual(r_e, vars_e...) atol = 1e-10
@@ -141,7 +141,7 @@ end
 end
 
 @testitem "printed edge (distance map) (GPU)" tags = [:gpu] setup = [RCFixtures, RCGPU, EdgeScene] begin
-    using RadiometricCamera: build_problem_grid
+    using RadiometricCamera: _build_problem_grid
     using StaticArrays, LinearAlgebra, Statistics, ForwardDiff
     using VisualGeometryToolkitCore: exp_so3
     import CUDA
@@ -151,11 +151,11 @@ end
     require_gpu()                                  # errors with the reason when the GPU the runner chose is not usable here
     if RC_GPU_TESTS
         s_g = edge_state(edge_s, targets_e; backend = CUDA.CUDABackend())
-        prob_g, idx_g = build_problem_grid(s_g.f, s_g.u0; patch = (5, 5))
+        prob_g, idx_g = _build_problem_grid(s_g.f, s_g.u0; patch = (5, 5))
         tiles_g = RC.tile_costs(prob_g)
         rg = tiles_g[argmax([length(t.pix) for t in tiles_g])]
         s_c = edge_state(edge_s, targets_e)
-        prob_c, _ = build_problem_grid(s_c.f, s_c.u0; patch = (5, 5))
+        prob_c, _ = _build_problem_grid(s_c.f, s_c.u0; patch = (5, 5))
         tiles_c = RC.tile_costs(prob_c)
         rc = tiles_c[findfirst(t -> t.k == rg.k && t.P0 == rg.P0 && length(t.pix) == length(rg.pix), tiles_c)]
         varsg = RC.NLLSsolver.getvars(rg, prob_g.variables)

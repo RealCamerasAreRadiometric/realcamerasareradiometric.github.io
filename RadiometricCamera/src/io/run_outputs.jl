@@ -142,7 +142,6 @@ function _run_parameters(run, settings, meta, f::CalibrationData, θ::Calibratio
         sensor_characterization = run.camera.sensor_characterization, sensor_models = sensor_record(meta.names, f.sensor_models),
         sensor_model = hasproperty(meta, :sensor_model) ? meta.sensor_model : nothing,   # mode, used, the record present (`sensor_model_record`): "off" + present = a record not used
         camera_moved = moved_m, iterations = length(trace), seconds = round(costs.seconds),
-        stopped = res === nothing ? "no LM iteration" : string(res.stop_rule),
         retcode = string(costs.termination[1]), stop_rule = string(costs.termination[2]),        # the termination record (Core's §14): the LM's, or the fold check's
         calibrated_folds = costs.folds === nothing ? nothing :                                    # the calibrated camera's folds over its coverage (`calibrated_folds`)
             (; folded = length(costs.folds.folded), samples = costs.folds.samples, unimaged = costs.folds.unimaged))
@@ -154,12 +153,11 @@ end
 
 The metrics a pipeline run wrote in `dir`, as one TOML-printable table, read from the run's own files:
 
-- a refinement (`parameters.json`, its `rc/run_parameters/v1` record, [`load_run_parameters`](@ref)): `cost` (the photometric cost
+- a refinement (`parameters.json`, its `rc/run_parameters/v5.0` record, [`load_run_parameters`](@ref)): `cost` (the photometric cost
   and its relative RMS at the start, `init`, after the closed-form solve, `after_linear_solve`, and after the LM, `after_refinement`),
   `bearing_error` (the bearing error of the detections through the start model, `init_*`, and through the refined model and poses,
-  `refined_*`: median and p90, pixels), `camera_moved` (per view, metres: the record's length unit), `iterations`, `stopped` (the LM's
-  termination bits by name) and its termination record: `retcode` (the name of its VisualGeometryToolkitCore `ReturnCode`) and
-  `stop_rule` (of its `StopRule`);
+  `refined_*`: median and p90, pixels), `camera_moved` (per view, metres: the record's length unit), `iterations` and its
+  termination record: `retcode` (the name of its VisualGeometryToolkitCore `ReturnCode`) and `stop_rule` (of its `StopRule`);
 - a `selfcheck.only` run (`selfcheck.json`): `selfcheck` with `n`, `median`, `p90` and `mean` of the bearing error over every
   detection (px).
 
@@ -170,7 +168,7 @@ function load_pipeline_metrics(dir::AbstractString)
     if isfile(parameters)
         p = load_run_parameters(parameters)
         return Dict{String, Any}("cost" => _metric_value(p.cost), "bearing_error" => _metric_value(p.bearing_error),
-                                 "camera_moved" => _metric_value(p.camera_moved), "iterations" => Int(p.iterations), "stopped" => String(p.stopped),
+                                 "camera_moved" => _metric_value(p.camera_moved), "iterations" => Int(p.iterations),
                                  "retcode" => String(p.retcode), "stop_rule" => String(p.stop_rule))
     elseif isfile(selfcheck)
         sc = _metric_value(VgtkIO.read_record(selfcheck; allownan = true).all)

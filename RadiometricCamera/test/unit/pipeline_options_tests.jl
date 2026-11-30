@@ -407,15 +407,15 @@ end
     using RadiometricCamera: cost
     using TOML
     using JSON: JSON
-    dir = mktempdir()                                                          # a refinement: its rc/run_parameters/v4.0 record
+    dir = mktempdir()                                                          # a refinement: its rc/run_parameters/v5.0 record
     RC.save_run_parameters(joinpath(dir, "parameters.json"),
         (; cost = (; init = (; cost = 2.0, rel_rms = 0.2), after_linear_solve = (; cost = 1.5, rel_rms = 0.15), after_refinement = (; cost = 1.0, rel_rms = 0.1)),
            bearing_error = (; init_median = 0.5, init_p90 = 0.9, refined_median = 0.3, refined_p90 = 0.6), camera_moved = [0.001, 0.002],
-           iterations = 2, stopped = "ftol", retcode = "Success", stop_rule = "FunctionTolerance", grid = nothing))
-    @test VgtkIO.read_record(joinpath(dir, "parameters.json")).schema == "rc/run_parameters/v4.0"
+           iterations = 2, retcode = "Success", stop_rule = "FunctionTolerance", grid = nothing))
+    @test VgtkIO.read_record(joinpath(dir, "parameters.json")).schema == "rc/run_parameters/v5.0"
     @test VgtkIO.read_record(joinpath(dir, "parameters.json")).units.length == "m"
     m = RC.load_pipeline_metrics(dir)
-    @test sort(collect(keys(m))) == ["bearing_error", "camera_moved", "cost", "iterations", "retcode", "stop_rule", "stopped"]
+    @test sort(collect(keys(m))) == ["bearing_error", "camera_moved", "cost", "iterations", "retcode", "stop_rule"]
     @test sort(collect(keys(m["cost"]))) == ["after_linear_solve", "after_refinement", "init"]
     @test m["cost"]["after_refinement"]["rel_rms"] == 0.1 && m["iterations"] == 2 && m["camera_moved"] == [0.001, 0.002] && m["retcode"] == "Success"
     @test sort(collect(keys(m["bearing_error"]))) == ["init_median", "init_p90", "refined_median", "refined_p90"]
@@ -428,7 +428,7 @@ end
     @test occursin("bin/refine.jl --config=$(joinpath(old_dir, "pipeline_config.toml"))", thrown_message(() -> RC.load_pipeline_metrics(old_dir)))
 
     old = joinpath(mktempdir(), "parameters.json"); write(old, "{\"frontend\": \"blob\", \"image_size\": [5208, 3476]}")
-    @test_throws "not a rc/run_parameters/v4.0 record" RC.load_run_parameters(old)                                  # a report before the record
+    @test_throws "not a rc/run_parameters/v5.0 record" RC.load_run_parameters(old)                                  # a report before the record
     # a v2.0 run record (RC ≤ 0.10: the grid's `prior*` keys) reads through its version step into the smoothness's keys, values as stored
     v2 = joinpath(mktempdir(), "parameters.json")
     VgtkIO.write_record(v2, (; schema = "rc/run_parameters/v2.0", frontend = "schoeps",
@@ -436,7 +436,7 @@ end
                                       prior_beta = 0.0123, prior_gcv = (; β = 0.0123, gcv = 2.0e-3, kind = "pspline"), start_perturbation = nothing),
                               vignetting_options = (; smoothness_weight = 0.5, boundary_order = 3, smoothness_gcv = nothing)); style = RC._style(VgtkCore.m))
     r3 = RC.load_run_parameters(v2)
-    @test r3.schema == "rc/run_parameters/v4.0" && !haskey(r3.grid, :prior) && !haskey(r3.grid, :prior_weight) && r3.grid.n_interior == 3
+    @test r3.schema == "rc/run_parameters/v5.0" && !haskey(r3.grid, :prior) && !haskey(r3.grid, :prior_weight) && r3.grid.n_interior == 3
     @test r3.grid.smoothness.type == "pspline" && r3.grid.smoothness.order == 3 && r3.grid.smoothness.weight == "gcv" && r3.grid.smoothness.beta == 0.0123
     @test r3.grid.smoothness.cost.final == 1.5e-4 && r3.grid.smoothness.selection.β == 0.0123
     @test r3.vignetting_options.smoothness.weight == 0.5 && r3.vignetting_options.smoothness.order == 3 && r3.vignetting_options.boundary_order == 3
@@ -447,9 +447,18 @@ end
         raw = JSON.parsefile(golden)
         @test raw["schema"] == "rc/run_parameters/v3.0" && haskey(raw, "sensor_characterisation")   # the recorded file, unchanged
         r4 = RC.load_run_parameters(golden)
-        @test r4.schema == "rc/run_parameters/v4.0" && r4.sensor_characterization == raw["sensor_characterisation"] && !haskey(r4, Symbol("sensor_characterisation"))
+        @test r4.schema == "rc/run_parameters/v5.0" && !haskey(r4, :stopped) && r4.sensor_characterization == raw["sensor_characterisation"] && !haskey(r4, Symbol("sensor_characterisation"))
         @test [m.reason for m in r4.sensor_models] == fill("NoCharacterization", length(raw["sensor_models"]))
         @test [m.digest for m in r4.sensor_models] == [m["digest"] for m in raw["sensor_models"]] && r4.cost.after_refinement.cost == raw["cost"]["after_refinement"]["cost"]
+    end
+    # a v4.0 run record (its second stop-rule string `stopped`): read through the v4 → v5 step, the key dropped and the termination
+    # record as stored; a record without a `stop_rule` reads its `stopped` as one
+    for (body, rule) in (((; iterations = 2, stopped = "CostDecrease", retcode = "Success", stop_rule = "CostDecrease"), "CostDecrease"),
+                         ((; iterations = 0, stopped = "no LM iteration", retcode = "Default"), "no LM iteration"))
+        v4 = joinpath(mktempdir(), "parameters.json")
+        VgtkIO.write_record(v4, (; schema = "rc/run_parameters/v4.0", body...); style = RC._style(VgtkCore.m))
+        r5 = RC.load_run_parameters(v4)
+        @test r5.schema == "rc/run_parameters/v5.0" && !haskey(r5, :stopped) && r5.stop_rule == rule && r5.iterations == body.iterations
     end
     # the focus A/B experiment's report (rc/focus_ab, focus_ab.json) is a removed kind: a file of it, of either version, is refused by name
     @test !haskey(RC.RECORD_SCHEMAS, :focus_ab)

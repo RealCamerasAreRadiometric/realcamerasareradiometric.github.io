@@ -14,9 +14,10 @@
     @test exported == documented
     @test length(exported) <= 20                                                   # a headline, not the package
     @test !isdefined(RC, :𝔣) && !isdefined(RC, :𝔭) && RC.focus_point === RC.VrtkCore.focus_point     # the camera's maps are VisualRadiometryToolkitCore's (its 0.2.0: no notation alias)
-    for n in (:Φ_pixel, :render_view, :build_problem, :build_problem_grid, :save_state, :load_distance_map, :selfcheck)
+    for n in (:Φ_pixel, :render_view, :save_state, :load_distance_map, :selfcheck)
         @test Base.ispublic(RC, n) && !Base.isexported(RC, n)
     end
+    @test !any(n -> Base.ispublic(RC, n), (:_build_problem, :_build_problem_grid, :_calibration_start))   # the LM problem builders and the start: internal (audit3 NEW-1, NEW-3)
     # the board is VisualRadiometryToolkitCore's textured target with its own state, and there is no scene (owner 2026-11-20): its names
     # are that package's (imported here where used, never public here), and the retired ones are refused by name with the replacement
     @test RC.TexturedTarget === RC.VrtkCore.TexturedTarget && RC.TargetState === RC.VrtkCore.TargetState && !isdefined(RC, :𝔟)   # the board's centre: Core's `centroid`

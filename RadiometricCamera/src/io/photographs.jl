@@ -67,7 +67,9 @@ Returns a `NamedTuple`:
 
 - `board` (the `TexturedTarget`), `poses` (each photograph's camera → world `EuclideanMap`, metres), `targets` (the photographs ϕ,
   `H × W × 3` each, in frame order; empty with `load_targets = false`), `names` (their image names) and `frames` (their frame indices);
-- `lens₀` (the geometric camera on the photographs' pixels: the pixel camera, or its grid model with `lens = :grid`), `focus₀` (the
+- `lens₀` (the geometric camera on the photographs' pixels: the pixel camera, or its grid model with `lens = :grid`), `lens_start`
+  (with `lens = :grid` the [`GridStart`](@ref) `FitResult` the grid model is the `u` of — its `retcode` and `stop_rule` the
+  regression's, every termination accepted as a start — `nothing` with `lens = :camera`), `focus₀` (the
   start `Focus` on the `focus_grid × focus_grid` `nodes`, with their chief-ray cosines `cosα`), `r₀` (the aperture radius, metres),
   `sensor` (the camera's `Sensor` at the photographs' pixels), `𝔱₀` (the start focus distance, metres; `Inf` for none) and `d_s`
   (the image distance, metres);
@@ -110,8 +112,9 @@ function load_session(records::AbstractString, image_dir::AbstractString; compon
     m0 = VgtkCore.model(bc)
     Kd = VgtkCore.Cameras.reframed_calibration(VgtkCore.SimilarityMap(LinearMap(UniformScaling(1 / downsample))), m0.intrinsics.K)
     lc = VgtkCore.BoundedCamera(CameraModel(LogicalIntrinsics(Kd), m0.lens), VgtkCore.Sensor(VgtkCore.Size2(Int(W), Int(H)), VgtkCore.px * sensor.pitch.width * downsample))
-    lens₀ = lens === :camera ? lc :
-            VgtkCore.solve(VgtkCore.EstimationProblem(SplineLens, lc), GridStart(; lattice = ImageLattice(grid_size...))).u
+    # the grid model's start: its FitResult kept (`lens_start`), its termination record the caller's to read (GridStart accepts every one)
+    lens_start = lens === :camera ? nothing : VgtkCore.solve(VgtkCore.EstimationProblem(SplineLens, lc), GridStart(; lattice = ImageLattice(grid_size...)))
+    lens₀ = lens_start === nothing ? lc : lens_start.u
     f_m = VgtkCore.calibration_matrix(VgtkCore.model(lc))[1, 1] * _pixel_pitch(VgtkCore.sensor(lc))
     nodes = grid_nodes(focus_grid, VgtkCore.Rect(0, 0, W, H))
     cosα_i = chief_cos_at_nodes(lens₀, nodes)                 # NaN at a node the lens does not image
@@ -133,7 +136,7 @@ function load_session(records::AbstractString, image_dir::AbstractString; compon
     settings = raw_dir === nothing ? nothing :
         VgtkFeatures.extract_capture_settings(Dict(t => VgtkFeatures.load_raw_metadata(raw_file(raw_dir, traj.images[t])) for t in frames);
                                               lens = lens_identity)
-    return (; board, poses = cam_poses, targets, names, frames, lens₀, focus₀, r₀ = Float64(r₀), sensor = VgtkCore.sensor(lc), cosα = cosα_i, nodes, 𝔱₀, d_s, board_distances,
+    return (; board, poses = cam_poses, targets, names, frames, lens₀, lens_start, focus₀, r₀ = Float64(r₀), sensor = VgtkCore.sensor(lc), cosα = cosα_i, nodes, 𝔱₀, d_s, board_distances,
             center_distances, target_id = id, extent = VgtkCore.extent(bc), downsample, settings)
 end
 

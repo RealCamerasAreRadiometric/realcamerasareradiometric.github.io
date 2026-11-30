@@ -21,7 +21,8 @@
 #                                                  board, board-chart units). Each is a difference of O(1e3) px (O(1)) coordinates,
 #                                                  so its rounding is absolute in that unit and a relative tolerance at 0 is meaningless
 #              relative = |Δ| / max(|golden|, 1e-12); integer-valued counts must be equal. The report lists the max differences.
-# Strings (paths, labels), timings (`seconds`, `time`, `stopped`) and the execution setting `window_width` are not compared.
+# Strings (paths, labels), timings (`seconds`, `time`), a v4.0 record's `stopped` (a string; dropped from the record since v5.0) and
+# the execution setting `window_width` are not compared.
 # `compare_case(gdir, odir; exact)` is the comparison: the package's unit tests include this file and run it in tolerance mode on every
 # golden case. Run as a script, it reads the mode from RECORDED.toml.
 import Printf

@@ -459,10 +459,13 @@ function _update_vignetting!(f::CalibrationData, θ::CalibrationParameters, part
 end
 
 """The penalty weight GCV selects on the curve `score` at the weight scale `scale` (`solve(EstimationProblem(Hyperparameter, score, (; scale)),
-alg)`, Estimation's), as the start records and run records store it: `(; β, λ, gcv, rss, dof, log10_β_bracket, at_bracket_end)`."""
+alg)`, Estimation's), as the start records and run records store it: `(; β, retcode, stop_rule, λ, gcv, rss, dof, log10_β_bracket,
+at_bracket_end)` — the solve's termination record kept with its estimate (`retcode`, `stop_rule` their names: `Success`/`ToleranceMet`
+inside the bracket, `MaxIters`/`IterationCap` at its end, which the record states and the start's log line announces). A record
+written before the two keys has none; no reader requires them."""
 function _gcv_selection(score, scale::Real, alg::VgtkEstimation.GeneralizedCrossValidation)
     r = VgtkCore.solve(VgtkCore.EstimationProblem(VgtkEstimation.Hyperparameter, score, (; scale)), alg)
-    return (; β = r.u, r.metadata...)
+    return (; β = r.u, retcode = string(r.retcode), stop_rule = string(r.stop_rule), r.metadata...)
 end
 
 """

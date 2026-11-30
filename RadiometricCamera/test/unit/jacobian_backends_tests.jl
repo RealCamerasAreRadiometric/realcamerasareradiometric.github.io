@@ -9,13 +9,13 @@
 # the height columns sensitive) warped by a saddle of 2 % of the board's width, the paper cases' warping degree 1.
 
 @testitem "one Jacobian implementation: height and focus columns against independent checks" setup = [RCFixtures, EdgeScene] begin
-    using RadiometricCamera: build_problem_grid, HEIGHT_NC, with_h, with_state
+    using RadiometricCamera: _build_problem_grid, HEIGHT_NC, with_h, with_state
     import VisualGeometryToolkitCore as VgtkCore
     using StaticArrays, LinearAlgebra, ForwardDiff
     h_w = SVector{HEIGHT_NC}([0.5 * VgtkCore.Synthetic.saddle_height(𝐛) for 𝐛 in RC.HEIGHT_NODES])
     warped(s) = (RC.set_surface!(s.u0, with_h(RC.board_surface(s.u0), h_w)); s)
     s_c = warped(edge_state(edge_s, targets_e))
-    prob, _ = build_problem_grid(s_c.f, s_c.u0; patch = (5, 5), height_degree = 1)
+    prob, _ = _build_problem_grid(s_c.f, s_c.u0; patch = (5, 5), height_degree = 1)
     tiles = RC.tile_costs(prob)
     r = tiles[argmax([length(t.pix) for t in tiles])]
     vars = collect(RC.NLLSsolver.getvars(r, prob.variables))
@@ -75,7 +75,7 @@
 end
 
 @testitem "one Jacobian implementation: the CPU and the device backend (GPU)" tags = [:gpu] setup = [RCFixtures, RCGPU, EdgeScene] begin
-    using RadiometricCamera: build_problem_grid, HEIGHT_NC, with_h
+    using RadiometricCamera: _build_problem_grid, HEIGHT_NC, with_h
     import VisualGeometryToolkitCore as VgtkCore
     using StaticArrays, LinearAlgebra
     import CUDA
@@ -86,7 +86,7 @@ end
         warped(s) = (RC.set_surface!(s.u0, with_h(RC.board_surface(s.u0), h_w)); s)
         pair(; kw...) = (warped(edge_state(edge_s, targets_e; kw...)), warped(edge_state(edge_s, targets_e; backend = CUDA.CUDABackend(), kw...)))
         tile_pair(sc, sg) = begin
-            pc, _ = build_problem_grid(sc.f, sc.u0; patch = (5, 5), height_degree = 1); pg, _ = build_problem_grid(sg.f, sg.u0; patch = (5, 5), height_degree = 1)
+            pc, _ = _build_problem_grid(sc.f, sc.u0; patch = (5, 5), height_degree = 1); pg, _ = _build_problem_grid(sg.f, sg.u0; patch = (5, 5), height_degree = 1)
             tg = RC.tile_costs(pg); rg = tg[argmax([length(t.pix) for t in tg])]
             tc = RC.tile_costs(pc); rc = tc[findfirst(t -> t.k == rg.k && t.P0 == rg.P0, tc)]
             vc = RC.NLLSsolver.getvars(rc, pc.variables); vg = RC.NLLSsolver.getvars(rg, pg.variables)
@@ -96,7 +96,7 @@ end
 
         # 1. the one implementation on the two backends: the chunks' columns to the device's Float32 rounding, the nodal heights' to
         # Float64's (their path is Float64 on the device too, `HIGH_FLOAT`: 2.7e-14 here, 2026-11-11 — in Float32 they were 1e-3, and
-        # 0.2–1.3 % on the paper-like Siemens case, experiments/test/pipeline/jacobian_parity.jl)
+        # 0.2–1.3 % on the paper-like Siemens case, RadiometricCamera/bin/jacobian_parity.jl)
         s_c, s_g = pair()
         rc, vc, rg, vg = tile_pair(s_c, s_g)
         rjc, Jc = RC.NLLSsolver.computeresjac(RC.static(1023), rc, vc...)

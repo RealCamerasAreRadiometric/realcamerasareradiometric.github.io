@@ -45,6 +45,7 @@
     s3 = state(); RC._update_vignetting!(s3.f, s3.u0, parts; smoothness_weight = GeneralizedCrossValidation(), gcv_record = rec)
     @test length(rec) == 1 && isfinite(rec[1].gcv) && 0 < rec[1].dof <= rec[1].n_free && rec[1].rows == 36
     @test rec[1].log10_β_bracket == [-8.0, 4.0] && 1e-8 <= rec[1].β <= 1e4 && !rec[1].at_bracket_end      # Estimation's GeneralizedCrossValidation
+    @test rec[1].retcode == "Success" && rec[1].stop_rule == "ToleranceMet"                                      # its termination record, kept (audit3 NEW-4)
     s4 = state(); RC._update_vignetting!(s4.f, s4.u0, parts; smoothness_weight = rec[1].β)
     @test s4.u0.camera.vignetting.P ≈ s3.u0.camera.vignetting.P rtol = 1e-10
     # through the block sweep; the joint solve has no penalty
@@ -75,7 +76,7 @@
 end
 
 @testitem "penalties: the grid smoothness pspline and its weight by GCV on the linearization" setup = [RCFixtures, GridTilesScene] begin
-    using RadiometricCamera: build_problem_grid
+    using RadiometricCamera: _build_problem_grid
     using LinearAlgebra
     using VisualGeometryToolkitEstimation: GeneralizedCrossValidation
     all10 = trues(10, 10)
@@ -90,7 +91,7 @@ end
     @test RC.grid_smoothness_cost(pr, glens_t) == 0.0
     @test length(RC.grid_smoothness(RC.PSplineSmoothness(3, 0.5), glens_t, 7.0, all10).rows) == 2 * 10 * 7
     # in a problem: rows on the present nodes only, zero at the start
-    prob_p, _ = build_problem_grid(s.f, s.u0; patch = (5, 5), smoothness = pr)
+    prob_p, _ = _build_problem_grid(s.f, s.u0; patch = (5, 5), smoothness = pr)
     @test sum(c -> length(c.terms), [c for c in prob_p.blocks if c isa RC.GridSmoothnessResidual]) == length(pr.rows)
     # the weight by GCV on the linearization at a perturbed start: the smoothness of that weight, the selection recorded
     sp = calibration_problem(board, st, camera_p, poses_p, mat_t, light_t, targets; masks)

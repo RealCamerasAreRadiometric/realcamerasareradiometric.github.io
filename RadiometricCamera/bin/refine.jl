@@ -96,7 +96,7 @@ if isempty(start_dir)
     start_dir = start_only ? run_options.io.out : isempty(start_out) ? joinpath(run_options.io.out, "start") : start_out
     ts = @timed begin
         g = RC.start_geometry(srun, ssettings)
-        RC.compute_calibration_start(alg, RC.CalibrationPhotographs(g, RC.start_photographs(srun, g.names); run = run_options, settings, device = backend))
+        VgtkCore.init(VgtkCore.EstimationProblem(RC.CalibrationEstimate, RC.CalibrationPhotographs(g, RC.start_photographs(srun, g.names); run = run_options, settings, device = backend)), alg).cache.prob
     end
     s0 = ts.value
     if !isempty(srun.io.render_state)                                        # diagnostic: the masked pixels rendered with a finished state
@@ -116,7 +116,7 @@ end
     _print_free_parameters(s)
 
 A timing measurement's context (`--repeat`): the free parameters of the refinement's LM over the loaded start `s` (its `RefineProblem`), per block of THE
-problem the refinement builds (`refinement_structure`, the per-tile route's `build_problem_grid`; the coordinates of its free variables), as
+problem the refinement builds (`refinement_structure`, the per-tile route's `_build_problem_grid`; the coordinates of its free variables), as
 one `PARAMETERS key=value …` line. The grid lens's are its present direction controls' 2 tangent coordinates each, less the 3 that hold
 the common rotation with the poses (`rotation_gauge_coordinates`); its patch blocks' solver coordinates (`lens_solver_coordinates`, which
 also carry the absent nodes of a partly present patch) beside them. A parametric (per-view) start prints its route alone.
@@ -129,7 +129,7 @@ function _print_free_parameters(s)
         println("PARAMETERS route=$(nameof(typeof(route)))"); flush(stdout); return nothing
     end
     lp = RC.refinement_structure(settings, route; smoothness = meta.grid_smoothness)
-    problem, idx = RC.build_problem_grid(s.f, s.u0; lp.kw...)
+    problem, idx = RC._build_problem_grid(s.f, s.u0; lp.kw...)
     vars = problem.variables
     n(is) = sum(i -> idx.free[i] ? Int(RC.NLLSsolver.nvars(vars[i])) : 0, is; init = 0)
     present = count(VgtkCore.present_nodes(VgtkCore.model(s.u0.camera.geometric)))

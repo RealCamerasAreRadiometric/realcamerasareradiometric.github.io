@@ -23,7 +23,7 @@ const _Patch{PX, PY} = VgtkCore.ControlPatchManifold{PX, PY, <:Any, Float64, Not
 """
     GRID_PATCH = (5, 5)
 
-The grid route's patch size in nodes `(p_x, p_y)`: the one constant [`build_problem_grid`](@ref) tiles the lattice with (its
+The grid route's patch size in nodes `(p_x, p_y)`: the one constant `_build_problem_grid` tiles the lattice with (its
 static-array patch blocks; a larger block explodes codegen, so the size is no option) and the exact start pads its lattice to
 (`pad_lattice`): both node counts of a grid run's lattice are multiples of it.
 """
@@ -273,7 +273,7 @@ function _tile_layout(varflags, N::Integer, NS::Integer, PXY::Integer, NF::Integ
 end
 
 # ---------------------------------------------------------------------------
-# The blocks of `build_problem_grid`.
+# The blocks of `_build_problem_grid`.
 # ---------------------------------------------------------------------------
 """`(PatchT, ApertureT)` of a grid problem over `lens0` with `px × py` patches."""
 _grid_block_types(::BoundedCamera{<:CameraModel{<:VgtkCore.AbstractIntrinsics, <:SplineLens}}, px::Integer, py::Integer) =
@@ -286,7 +286,7 @@ _patch_nodes(lens0, rows, cols) = [SVector{3, Float64}(_direction_node(lens0, gx
 _aperture_var(::BoundedCamera{<:CameraModel{<:VgtkCore.AbstractIntrinsics, <:SplineLens}}, θ::CalibrationParameters) = ApertureVar(aperture_radius(θ))
 
 """
-    build_problem_grid(f, θ; patch = GRID_PATCH, fixed = (), height_degree = 0,
+    _build_problem_grid(f, θ; patch = GRID_PATCH, fixed = (), height_degree = 0,
                        smoothness = nothing, inplane = false) -> (problem::CalibrationBundle, idx)
 
 The per-tile LM problem over the grid-lens state, a [`CalibrationBundle`](@ref) (VisualGeometryToolkitCore's block contract, solved
@@ -315,13 +315,13 @@ The parameters are the nodes the lens holds (Core's `present_nodes`; `with_prese
 an absent node is an `ArgumentError` (no residual reads an absent node), and a patch block with no present node is no variable.
 * `smoothness` (a `GridSmoothness`, `grid_smoothness`; `nothing` = none): its rows, one cost block per patch block or pair of them.
 """
-function build_problem_grid(f::CalibrationData, θ::CalibrationParameters{N}; patch::Tuple{Int, Int} = GRID_PATCH, fixed = (),
+function _build_problem_grid(f::CalibrationData, θ::CalibrationParameters{N}; patch::Tuple{Int, Int} = GRID_PATCH, fixed = (),
                             height_degree::Integer = 0,
                             smoothness = nothing, rotation_gauge::Bool = !(:poses in Symbol.(fixed)),
                             inplane::Bool = false) where {N}
     fixed = Tuple(Symbol(k) for k in fixed)                 # the holds by name, once (a config's strings): every test below reads these
     lens0 = θ.camera.geometric
-    is_grid_lens(lens0) || throw(ArgumentError("build_problem_grid needs grid-lens views (Core's SplineLens camera; loader lens = :grid)"))
+    is_grid_lens(lens0) || throw(ArgumentError("_build_problem_grid needs grid-lens views (Core's SplineLens camera; loader lens = :grid)"))
     G_x, G_y = grid_dims(lens0)
     C_x, C_y = G_x - 3, G_y - 3
     px_n, py_n = patch
@@ -441,7 +441,7 @@ end
     _lm_tiles!(f, θ; stops, damping, patch = GRID_PATCH, kwargs...) -> FitResult
 
 Joint LM over the per-tile grid problem (all blocks; `fixed` as in `_lm_views!` with `:grid` for the patch blocks in place of
-`:distortion`). `height_degree` and `smoothness` as in `build_problem_grid`, the problem and its held blocks
+`:distortion`). `height_degree` and `smoothness` as in `_build_problem_grid`, the problem and its held blocks
 its; `callback(state)` sees every iteration (its `u` the decoded estimate), as `_lm_views!`'s. The solve
 and its stopping tests and termination record as `_lm_views!`'s (VisualGeometryToolkitCore's `LevenbergMarquardt` under `_lm_stops`:
 `_solve_bundle!`).
@@ -449,7 +449,7 @@ and its stopping tests and termination record as `_lm_views!`'s (VisualGeometryT
 function _lm_tiles!(f::CalibrationData, θ::CalibrationParameters; stops::VgtkCore.LmStops, damping::VgtkCore.LmDamping, patch::Tuple{Int, Int} = GRID_PATCH,
                     fixed = (), verbose::Bool = false, trace = nothing, trace_meta = (;), callback = nothing,
                     height_degree::Integer = 0, smoothness = nothing, inplane::Bool = false)
-    bundle, idx = build_problem_grid(f, θ; patch, fixed, height_degree, smoothness, inplane)
+    bundle, idx = _build_problem_grid(f, θ; patch, fixed, height_degree, smoothness, inplane)
     callback = _final_iteration_callback(_lm_callback(f, θ, idx, _extract_variables_grid; trace, trace_meta, callback, verbose), f, stops.max_iter)
     _reset_scrubbed!(f.run)
     try                                                          # (Core's stall postcondition runs inside, the tiles still batched)

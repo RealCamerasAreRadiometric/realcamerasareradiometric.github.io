@@ -165,7 +165,7 @@ function stages(c)
     add("linear_joint", () -> () -> (s = c.state(); radiometry(s, RC.JointRadiometry(VgtkCore.LevenbergMarquardt(; damping = VgtkCore.LevenbergDamping()))); cost(s.f, s.u0)[1]))
     # per view
     function view_setup()
-        s = c.state(); problem, _ = RC.build_problem(s.f, s.u0; height_degree = HEIGHT_DEGREE)
+        s = c.state(); problem, _ = RC._build_problem(s.f, s.u0; height_degree = HEIGHT_DEGREE)
         r, vars, flags = first_block(problem, view_blocks(problem))
         return s, r, vars, flags
     end
@@ -177,9 +177,16 @@ function stages(c)
     add("lm3_view", () -> () -> (s = c.state(); RC._lm_views!(s.f, s.u0; stops = RC._calibration_stops(; max_iter = 3), damping = VgtkCore.LevenbergDamping(), height_degree = HEIGHT_DEGREE); cost(s.f, s.u0)[1]))
     # per tile
     grid = Ref{Any}(nothing)
-    grid_state() = (grid[] === nothing && (grid[] = VgtkCore.solve(VgtkCore.EstimationProblem(VgtkCore.SplineLens, c.lens), RC.GridStart(; lattice = RC.ImageLattice(GRID...))).u); c.state(grid[]))
+    function grid_state()               # the fixture's grid start: a non-converged regression would time another lattice, so it is refused
+        if grid[] === nothing
+            r = VgtkCore.solve(VgtkCore.EstimationProblem(VgtkCore.SplineLens, c.lens), RC.GridStart(; lattice = RC.ImageLattice(GRID...)))
+            VgtkCore.successful_retcode(r) || error("benchmark: the grid start's regression ended $(r.retcode) ($(r.stop_rule))")
+            grid[] = r.u
+        end
+        return c.state(grid[])
+    end
     add("tile_normal_equations", () -> begin
-        s = grid_state(); problem, idx = RC.build_problem_grid(s.f, s.u0; height_degree = HEIGHT_DEGREE)
+        s = grid_state(); problem, idx = RC._build_problem_grid(s.f, s.u0; height_degree = HEIGHT_DEGREE)
         tiles = [t for t in RC.tile_costs(problem) if t.k == k]
         flags = 2^10 - 1
         () -> RC._with_registered(s.f, s.u0, problem, idx) do
@@ -187,7 +194,7 @@ function stages(c)
         end
     end)
     add("tile_rows_products", () -> begin           # the same tiles again within one registration: the view's batch is its memoized one
-        s = grid_state(); problem, idx = RC.build_problem_grid(s.f, s.u0; height_degree = HEIGHT_DEGREE)
+        s = grid_state(); problem, idx = RC._build_problem_grid(s.f, s.u0; height_degree = HEIGHT_DEGREE)
         tiles = [t for t in RC.tile_costs(problem) if t.k == k]
         flags = 2^10 - 1
         sweep() = sum(t -> RC._block_normal_equations(flags, t, NLLSsolver.getvars(t, problem.variables))[1], tiles)

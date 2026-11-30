@@ -19,7 +19,7 @@ export RadiometricCalibration, RadiometricRefinement, CalibrationCache, read_cal
        save_calibration_start, save_radiometric_calibration, start_photographs, CalibrationEstimate, CalibrationMetadata,
        calibration_problem, CalibrationPhotographs, RadiometricCameraModel, RadiometricTarget, RunOptions, CalibrationSettings, pipeline_options, CalibratedCamera
 
-public compute_calibration_start, load_calibration_state!, calibration_checkpoints   # a run's start, its resume and its outputs (the driver's: ruling R1)
+public load_calibration_state!, calibration_checkpoints   # a run's resume and its outputs (the driver's: ruling R1; the start is `init`'s)
 public CalibrationData, CalibrationParameters, flat_vignetting, center_constraint, in_domain, lm_box, lm_scale, is_grid_lens, grid_dims, GridStart, ImageLattice,
        coverage_region, check_coverage, calibrated_folds, grid_angular_error,
        load_start, schoeps_run_file, save_grid, load_grid, load_model, load_camera,
@@ -30,8 +30,8 @@ public CalibrationData, CalibrationParameters, flat_vignetting, center_constrain
        masked_vector, n_views, set_surface!, set_vignetting!, set_pose!, render_all, photometric_residuals, PixelParts,
        pixel_parts, RadiometryParts, all_parts, RadiometryBlocks, RadiometryData, RadiometryBlockDescent, JointRadiometry,
        lens_free, lens_manifold, focus_block, ApertureVar, MaterialVar, LightingVar,
-       PerViewResidual, build_problem, CalibrationBundle, Θ̄_snapshot, tile_costs,
-       build_problem_grid, load_session, thin_lens_focus_distance,
+       PerViewResidual, CalibrationBundle, Θ̄_snapshot, tile_costs,
+       load_session, thin_lens_focus_distance,
        dataset_features, REFINE_ONLY_KEYS, split_refine_only, start_options, start_pipeline_table, check_start_options,
        bearing_px, detection_bearings, state_bearings, fpx_of, residual_vectors, board_hits, render_dump!,
        load_state_into!, save_poses, load_pipeline_metrics, RECORD_SCHEMAS, save_run_parameters, load_run_parameters,

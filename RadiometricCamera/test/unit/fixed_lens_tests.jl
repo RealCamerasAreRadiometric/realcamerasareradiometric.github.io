@@ -2,7 +2,7 @@
 # in pixels) — fixed in the per-view LM when no parameter is freed: its sampling into the generic grid model (the route that makes it
 # refinable), Float32 cleanliness, duals through Core's lens inverses, and the per-view problem with the lens block fixed.
 @testitem "Core lens as a fixed pixel camera" setup = [RCFixtures] begin
-    using RadiometricCamera: build_problem, compute_mask, cost, Focus, FocusSpline, grid_angular_error, _image_start, in_domain,
+    using RadiometricCamera: _build_problem, compute_mask, cost, Focus, FocusSpline, grid_angular_error, _image_start, in_domain,
                              Material, PerViewResidual, TexturedTarget, render_view, RenderSettings, _lm_views!, sphere_radius,
                              chief_ray
     using StaticArrays, LinearAlgebra, Statistics, ForwardDiff
@@ -66,7 +66,7 @@
     targets = [render_view(k, camera_k, poses[k], mat_k, light_k, board, st, masks[k]) for k in 1:2]
     s = calibration_problem(board, st, camera_k, copy(poses), mat_k, light_k, targets; masks)
     fixed = VgtkCore.parameter_names(VgtkCore.model(lk))   # every parameter held
-    prob, idx = build_problem(s.f, s.u0; fixed)
+    prob, idx = _build_problem(s.f, s.u0; fixed)
     res = filter(c -> c isa PerViewResidual{9}, prob.blocks)[1]
     vars = RC.NLLSsolver.getvars(res, prob.variables)
     r0, J = RC.NLLSsolver.computeresjac(RC.static(125), res, vars...)                 # the LM's flags: every block but the fixed lens

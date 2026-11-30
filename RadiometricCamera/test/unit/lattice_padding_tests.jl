@@ -3,7 +3,7 @@
 # (Core's `extend_lattice`) to the next multiple per axis. The padded nodes lie outside the region: the camera on every region pixel is
 # the unpadded one bit for bit, no region pixel's window reads a padded node, the padded nodes are absent (never a parameter) but the
 # ring a region whose edge is a knot touches, the free nodes of an exact start are the resample's, the region's folds are unchanged,
-# and a start whose counts are not multiples runs through build_problem_grid and the LM.
+# and a start whose counts are not multiples runs through _build_problem_grid and the LM.
 
 @testitem "lattice padding: the exact start's node counts reach the patch multiple, the region unchanged" setup = [RCFixtures, SchoepsSource] begin
     using RadiometricCamera: GRID_PATCH, coverage_region, _exact_start, grid_dims, grid_present, pad_lattice, _start_grid
@@ -83,8 +83,8 @@
     @test all(grid_dims(_start_grid(kb, RC.GridOptions(; lattice = RC.NodeCountLattice(), node_count = 150)).camera) .% GRID_PATCH .== 0)
 end
 
-@testitem "lattice padding: a start whose node counts are not patch multiples runs through build_problem_grid and the LM" setup = [RCFixtures, SchoepsSource] begin
-    using RadiometricCamera: build_problem_grid, compute_mask, _exact_start, Focus, FocusSpline, GRID_PATCH, grid_dims, _image_start,
+@testitem "lattice padding: a start whose node counts are not patch multiples runs through _build_problem_grid and the LM" setup = [RCFixtures, SchoepsSource] begin
+    using RadiometricCamera: _build_problem_grid, compute_mask, _exact_start, Focus, FocusSpline, GRID_PATCH, grid_dims, _image_start,
                              grid_present, Material, TexturedTarget, render_view, RenderSettings, _lm_tiles!, sphere_radius
     using RadiometricCamera, StaticArrays, LinearAlgebra
     using VisualGeometryToolkitCore: exp_so3
@@ -110,7 +110,7 @@ end
     masks = [compute_mask(camera, p, board, rs; δ = 0.02, backend = RC.KernelAbstractions.CPU()) for p in poses]
     targets = [render_view(k, camera, poses[k], mat, light, board, rs, masks[k]) for k in 1:2]
     s = calibration_problem(board, rs, camera, copy(poses), mat, light, targets; masks)
-    prob, idx = build_problem_grid(s.f, s.u0)                                      # the patch default: GRID_PATCH, which divides the padded lattice
+    prob, idx = _build_problem_grid(s.f, s.u0)                                      # the patch default: GRID_PATCH, which divides the padded lattice
     @test GRID_PATCH == (5, 5) && size(idx.patches) == (4, 4)
     out = _lm_tiles!(s.f, s.u0; stops = RC._calibration_stops(; max_iter = 1), damping = VgtkCore.LevenbergDamping(), fixed = (:focus, :aperture, :vignetting, :lighting))
     @test out.stats.nsteps >= 1 && isfinite(out.metadata.objective)

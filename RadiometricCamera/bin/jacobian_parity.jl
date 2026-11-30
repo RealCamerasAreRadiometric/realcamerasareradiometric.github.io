@@ -7,7 +7,9 @@
 # was 6 % off in a column and 14–94 % in single tiles, a Float32 height path 0.2–1.3 % stacked and ≤ 5.6 % in a tile, the
 # Float64 rays with a Float32 estimator 0.30 % stacked and 0.44 % in a tile — all of them fail this check's gates.
 #
-#   julia --project=RadiometricCamera experiments/test/pipeline/jacobian_parity.jl DATA_ROOT IMAGES [NVIEWS = 2]
+#   julia --project=RadiometricCamera RadiometricCamera/bin/jacobian_parity.jl DATA_ROOT IMAGES [NVIEWS = 2]
+# (The package's own diagnostic of its own residual blocks: it builds the per-tile problem with the package's internal builder and
+# evaluates NLLSsolver's residual protocol on its tiles, no solve. Moved from experiments/test/pipeline, audit3 NEW-3; spec §9.)
 # DATA_ROOT: the data root of the experiments configs (its relative input paths); IMAGES: the decoded linear photographs of the set
 # (`[prepare.fx3_14mm_siemens_20261028]`'s run, <run>/fx3_14mm_siemens_20261028_linear). Needs a functional CUDA device. Exit 1 on
 # a gate's failure. Gates: the heights' columns stacked over the tiles AND the worst column of any tile with ≥ 300 px within 0.4 % of
@@ -21,7 +23,7 @@ using Static: static                 # the varflags of NLLSsolver's computeresja
 
 function jacobian_parity(root, images, nviews = 2)
     CUDA.functional() || error("jacobian_parity.jl: no functional CUDA device")
-    cfgpath = joinpath(@__DIR__, "..", "..", "configs", "experiments", "radiometric_refinement_vignetting.toml")
+    cfgpath = joinpath(@__DIR__, "..", "..", "experiments", "configs", "experiments", "radiometric_refinement_vignetting.toml")
     cfg = TOML.parsefile(cfgpath); t = cfg["cases"]["f4_14mm_spline_warped"]
     p = deepcopy(t["pipeline"])
     for key in RC.PIPELINE_PATH_KEYS
@@ -34,14 +36,14 @@ function jacobian_parity(root, images, nviews = 2)
     run, settings, alg, stops = RC.read_calibration(p)                   # the run's options, the calibration's settings, the calibration (its optimizer), its solve's stops
     s = redirect_stdout(devnull) do
         g = RC.start_geometry(run, settings); dir = joinpath(run.io.out, "start")   # (the start reads its own options: `init`'s, the record's)
-        start = RC.compute_calibration_start(alg, RC.CalibrationPhotographs(g, RC.start_photographs(run, g.names); run, settings, device = CUDA.CUDABackend()))
+        start = VgtkCore.init(VgtkCore.EstimationProblem(RC.CalibrationEstimate, RC.CalibrationPhotographs(g, RC.start_photographs(run, g.names); run, settings, device = CUDA.CUDABackend())), alg).cache.prob
         RC.save_calibration_start(dir, start.f, start.u0; run)
         RC.load_calibration_start(dir; run, settings, device = CUDA.CUDABackend())
     end
     meta = s.f.start
     # the problem as the RadiometricCalibration solve builds it (the one derivation, `refinement_structure`: its blocks, the structure, the holds — Θ_m's among them — and the prior)
     lp = RC.refinement_structure(settings, RC.PerTileRoute(); smoothness = meta.grid_smoothness); kw = lp.kw
-    problem(st) = RC.build_problem_grid(st.f, st.u0; kw...)
+    problem(st) = RC._build_problem_grid(st.f, st.u0; kw...)
     host(st) = (h = typeof(st.f)(ntuple(i -> getfield(st.f, i), fieldcount(typeof(st.f)))...); h.backend = VgtkCore.KA.CPU(); h.device_cache = nothing;
                 VgtkCore.RefineProblem(h, st.u0))   # the data on the host, the same parameters
 
