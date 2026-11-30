@@ -426,12 +426,12 @@ function index_settings(cfg::AbstractDict, path::AbstractString = "the chrome ev
     VgtkEst.scoring_from_toml(merge(scoring, Dict{String, Any}("threshold" => 1.0)); problem = GridPoseProblem, section = "$where.scoring")   # checked: the table's keys (the threshold, a grid's, a placeholder here)
     lt = t["local_optimization_strategy"]
     lt isa AbstractDict || throw(ArgumentError("$where local_optimization_strategy must be a strategy table { type = \"irls\", loss = \"gaussian\", max_iter = … }"))
-    local_optimization_strategy = optimization_strategy_from_toml(lt; class = :bearing_pose, section = "$where.local_optimization_strategy")
+    local_optimization_strategy = optimization_strategy_from_toml(lt; class = VgtkEst.BearingPoseProblem, section = "$where.local_optimization_strategy")
     local_optimization_strategy isa Irls{VgtkCore.GaussianShape} ||
         throw(ArgumentError("$where.local_optimization_strategy: $(get(lt, "type", "")) $(get(lt, "loss", "")) — the grid problem's local optimization is plain least squares on the scorer's matches (all within its threshold), type \"irls\", loss \"gaussian\""))
     rt = t["refine_strategy"]
     rt isa AbstractDict || throw(ArgumentError("$where refine_strategy must be a strategy table { type = \"none\" }"))
-    refine_strategy = optimization_strategy_from_toml(rt; class = :absolute_pose, section = "$where.refine_strategy")
+    refine_strategy = optimization_strategy_from_toml(rt; class = VgtkEst.AbsolutePoseProblem, section = "$where.refine_strategy")
     refine_strategy === nothing ||
         throw(ArgumentError("$where.refine_strategy: $(get(rt, "type", "")) — the pixel refine is plain least squares, type \"none\""))
     ex = excluded_table(t["excluded"], where)
@@ -1344,7 +1344,7 @@ function evaluate_settings(cfg::AbstractDict, path::AbstractString = "the chrome
     holdout = RadiometricCamera.read_switch(t["holdout"], "$where holdout")       # "on" | "off" (RC 0.11.4), parsed once here
     t["optimization_strategy"] isa AbstractDict ||
         throw(ArgumentError("$where optimization_strategy must be a strategy table ({ type = \"triggs\", loss = …, efficiency_constant = … })"))
-    lo = optimization_strategy_from_toml(t["optimization_strategy"]; class = :camera_poses_problem, section = "$where.optimization_strategy")
+    lo = optimization_strategy_from_toml(t["optimization_strategy"]; class = CameraPosesProblem, section = "$where.optimization_strategy")
     lo isa Triggs || throw(ArgumentError("$where optimization_strategy: $(t["optimization_strategy"]["type"]) — the rotation-centre refine is the robustified LM, type \"triggs\""))
     b = check_required_keys(t["bootstrap"], ("resamples", "seed", "alpha"), "$where bootstrap")
     bootstrap = (; resamples = Int(_number(b, "resamples", "$where bootstrap"; integer = true)), seed = Int(_number(b, "seed", "$where bootstrap"; integer = true)),
