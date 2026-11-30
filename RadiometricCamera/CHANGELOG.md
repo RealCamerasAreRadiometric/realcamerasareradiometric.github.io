@@ -39,7 +39,7 @@ RadiometricCamera on VisualGeometryToolkitCore 0.14's estimation interface: ever
     the "resumed from" line no longer prints the offset. The LM log's first column is the refinement's iteration across its chunks,
     with the offset (it restarted per chunk).
   - The start writes nothing: `_start_state` no longer requires or creates `io.out` (the driver's, bin/refine.jl).
-- **Breaking: the acceptance audit's third pass (audit3).**
+- **Breaking: the acceptance audit's third round (audit3).**
   - `build_problem` and `build_problem_grid` are internal (`_build_problem`, `_build_problem_grid`): their `(bundle, idx)` return made
     the bundle's variable layout a public protocol (NEW-3). The LM's bundle type, `CalibrationBundle`, and `tile_costs` stay public.
     The device-against-CPU Jacobian check moves with them into the package, `bin/jacobian_parity.jl` (was
