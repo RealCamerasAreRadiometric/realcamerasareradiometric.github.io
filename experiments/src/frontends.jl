@@ -94,7 +94,7 @@ function load_frontends_config(path::AbstractString)
         t["min_features"] isa Integer && t["min_features"] >= 3 || throw(ArgumentError("$where min_features: an integer ≥ 3 (P3P)"))
         t["max_iter"] isa Integer && t["max_iter"] >= 1 || throw(ArgumentError("$where max_iter: an integer ≥ 1"))
         t["scoring"] isa AbstractDict || throw(ArgumentError("$where scoring: a scorer table ({ type = \"msac\", threshold = … })"))
-        VgtkEstimation.scoring_from_toml(t["scoring"]; problem = VgtkEstimation.AbsolutePoseProblem, section = "$where scoring")
+        VgtkEstimation.scoring_from_toml(VgtkEstimation.AbsolutePoseProblem, t["scoring"]; section = "$where scoring")
     end
     check_tables(c, path, "compare", FRONTEND_COMPARE_KEYS; required = FRONTEND_COMPARE_KEYS)
     for (n, t) in get(c, "compare", Dict{String, Any}())

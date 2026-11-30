@@ -42,8 +42,8 @@ RadiometricCamera on VisualGeometryToolkitCore 0.14's estimation interface: ever
 - **Breaking: the acceptance audit's third round (audit3).**
   - The started problem's reading, `init(…).cache.prob`, is Core's documented reading of a cache (an `EstimationCache`'s
     fields are public readings, VisualGeometryToolkitCore 0.14): this package documents its calibration's `cache`, the
-    refinement stage's `init`. experiments names each strategy table's class by its problem type
-    (`class = CameraPosesProblem`, Estimation's class keyword).
+    refinement stage's `init`. experiments names each strategy table's class by its problem type, the reader's
+    first argument (`optimization_strategy_from_toml(CameraPosesProblem, table)`, `scoring_from_toml(P, table)`).
   - `build_problem` and `build_problem_grid` are internal (`_build_problem`, `_build_problem_grid`): their `(bundle, idx)` return made
     the bundle's variable layout a public protocol (NEW-3). The LM's bundle type, `CalibrationBundle`, and `tile_costs` stay public.
     The device-against-CPU Jacobian check moves with them into the package, `bin/jacobian_parity.jl` (was

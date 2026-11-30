@@ -79,7 +79,7 @@ Estimation's `scoring_from_toml`): those that found a pose (Core's `found_model`
 their views.
 """
 function pose_starts(camera::CameraModel, views; scoring::AbstractDict, rng::AbstractRNG = default_rng())
-    sc = VgtkEstimation.scoring_from_toml(scoring; problem = VgtkEstimation.AbsolutePoseProblem, section = "fit.scoring")
+    sc = VgtkEstimation.scoring_from_toml(VgtkEstimation.AbsolutePoseProblem, scoring; section = "fit.scoring")
     results = [solve(EstimationProblem(VgtkEstimation.AbsolutePoseProblem(camera, cs)), VgtkEstimation.Ransac(; scoring = sc); rng) for (_, cs) in views]
     kept = [k for (k, r) in enumerate(results) if found_model(r)]
     return [results[k].u for k in kept], kept
