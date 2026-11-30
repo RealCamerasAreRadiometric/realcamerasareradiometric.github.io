@@ -107,7 +107,7 @@ _row_type(f::_PartsAt{J, NV}) where {J, NV} = (F = _float_of(f.st); Tuple{SMatri
 end
 
 """The [`PixelParts`](@ref) of a masked pixel id of view `k` (`pixel_parts`, in the float type of `st`): the closed-form solves'
-parts kernel (`all_parts`)."""
+parts kernel (`all_parts!`)."""
 struct _PixelPartsAt{V, M, L, S, T}
     k::Int32
     H::Int32

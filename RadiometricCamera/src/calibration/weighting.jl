@@ -84,7 +84,7 @@ select_rows(w::AbstractVector, rows) = w[rows]
 """Weights on the backend `be`, shared read-only like a block's other device data (`Unweighted()` as it is)."""
 _device_weights(be, w::Unweighted) = w
 _device_weights(be, w::AbstractVector) = share_read_only!(be, adapt(be, w))
-"""The weights of the views' rows stacked in view order (the closed-form blocks' rows, `all_parts`)."""
+"""The weights of the views' rows stacked in view order (the closed-form blocks' rows, `all_parts!`)."""
 _stacked_weights(::Unweighted) = Unweighted()
 _stacked_weights(w::AbstractVector{<:AbstractVector}) = reduce(vcat, w; init = Float64[])
 

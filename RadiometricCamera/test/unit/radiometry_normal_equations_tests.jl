@@ -59,10 +59,10 @@
 end
 
 @testitem "closed-form blocks: device normal equations" setup = [NEScene] begin
-    using RadiometricCamera: all_parts, chart, _update_diffuse_weight!
+    using RadiometricCamera: all_parts!, chart, _update_diffuse_weight!
     using StaticArrays, LinearAlgebra
     for channel in (0, 2)                                   # the colour state and a single-channel one (its J coefficients)
-        s = ne_state(; channel); parts = all_parts(s.f, s.u0)
+        s = ne_state(; channel); parts = all_parts!(s.f, s.u0)
         c, g, H = RC.radiometry_normal_equations(s.f, s.u0, parts; mu = false)
         ch, gh, Hh = ne_host(s, parts)
         @test relerr(c, ch) < 1e-12 && relerr(Vector(g), gh) < 1e-12 && relerr(Matrix(H), Hh) < 1e-12
@@ -77,7 +77,7 @@ end
         @test issymmetric(Matrix(H)) && isposdef(Symmetric(Matrix(H)))
     end
     # μ alone (the additive chart): _update_diffuse_weight!'s one Gauss–Newton step is exact (Φ is affine in μ): the step's gradient vanishes
-    s = ne_state(); parts = all_parts(s.f, s.u0)
+    s = ne_state(); parts = all_parts!(s.f, s.u0)
     _update_diffuse_weight!(s.f, s.u0, parts)
     _, g, H = RC.radiometry_normal_equations(s.f, s.u0, parts; light = false, vignetting = false, chart = false)
     @test abs(g[1]) < 1e-10 * sqrt(H[1, 1]) * sqrt(2 * RC.parts_cost(s.f, s.u0, parts))
@@ -86,10 +86,10 @@ end
 # The launch and the reduction through Core's one call (reduce_cost / reduce_normal_equations with the row functor, Core 0.9.7) are
 # the launch of the row kernel and the reduction called apart, bit for bit.
 @testitem "closed-form blocks: Core's launch-and-reduce is the launch then the reduction, bit for bit" setup = [NEScene] begin
-    using RadiometricCamera: all_parts, chart
+    using RadiometricCamera: all_parts!, chart
     using StaticArrays
     import VisualGeometryToolkitCore as VgtkCore
-    s = ne_state(); parts = all_parts(s.f, s.u0)
+    s = ne_state(); parts = all_parts!(s.f, s.u0)
     lay = RC._radiometry_layout(size(RC.vignetting_basis(s.f, s.u0), 2), 9, length(RC.residual_channels(s.f)); light = true, mu = true, chart = true, s.f.mu_bounds)
     lm = RC._radiometry_lm(s.f, s.u0, parts, lay)
     N = lay.N
@@ -105,14 +105,14 @@ end
 end
 
 @testitem "closed-form blocks: device normal equations (GPU)" tags = [:gpu] setup = [RCGPU, NEScene] begin
-    using RadiometricCamera: all_parts, RadiometryData, RadiometryBlockDescent, _lm_radiometry!, _radiometry_stops
+    using RadiometricCamera: all_parts!, RadiometryData, RadiometryBlockDescent, _lm_radiometry!, _radiometry_stops
     using StaticArrays, LinearAlgebra
     using CUDA: CUDABackend
     require_gpu()
     be = CUDABackend(; always_inline = true)
     for channel in (0, 2)
         sc = ne_state(; channel); sg = ne_state(; channel, backend = be)
-        pc = all_parts(sc.f, sc.u0); pg = all_parts(sg.f, sg.u0)
+        pc = all_parts!(sc.f, sc.u0); pg = all_parts!(sg.f, sg.u0)
         @test relerr(reinterpret(Float64, Array(pg.parts)), reinterpret(Float64, collect(pc.parts))) < 1e-12   # the parts: Float64 on every backend
         nc_ = RC.radiometry_normal_equations(sc.f, sc.u0, pc); ng = RC.radiometry_normal_equations(sg.f, sg.u0, pg)
         @test relerr(ng[1], nc_[1]) < 1e-10 && relerr(Vector(ng[2]), Vector(nc_[2])) < 1e-10 && relerr(Matrix(ng[3]), Matrix(nc_[3])) < 1e-10

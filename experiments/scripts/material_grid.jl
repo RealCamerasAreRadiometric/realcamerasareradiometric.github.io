@@ -13,7 +13,7 @@
 #     --alphas, --etas  the candidate values, comma lists (the defaults are the values of record)
 #     --limit           evaluate only the first n candidates (a timing probe)
 using RadiometricCamera, Printf, StaticArrays
-using RadiometricCamera: all_parts, set_vignetting!, RadiometryData, RadiometryBlockDescent
+using RadiometricCamera: all_parts!, set_vignetting!, RadiometryData, RadiometryBlockDescent
 using VisualGeometryToolkitCore: cost                               # Core's (RC adds its method)
 using VisualRadiometryToolkitCore: Material, with_diffuse_weight
 import VisualGeometryToolkitCore as VgtkCore
@@ -90,7 +90,7 @@ open(joinpath(out, "grid.tsv"), "w") do io
     for (i, (ai, an, ei, en)) in enumerate(cands)
         t = time()
         s.u0.mat = Material(; roughness_ink = ai, roughness_paper = an, refractive_index_ink = ei, refractive_index_paper = en, diffuse_weight = 0.5)
-        parts = all_parts(s.f, s.u0)
+        parts = all_parts!(s.f, s.u0)
         c = fit_light_mu!(s, parts); parts = nothing
         dt = time() - t
         @printf(io, "%.4f\t%.4f\t%.4f\t%.4f\t%.4f\t%.6f\t%.1f\n", ai, an, ei, en, s.u0.mat.diffuse_weight, relrms(c), dt); flush(io)

@@ -252,7 +252,7 @@ function _start_state(g::StartGeometry, photographs::AbstractVector{<:AbstractSt
     # `masks.linear_fraction`, and the sweep kept only if it lowered the cost on the LM's pixels — a test that a least-squares solve on
     # the same pixels cannot fail): the closed-form Θ_l solve sets the lighting's scale (no scalar light gain), then ONE closed-form
     # sweep of Θ_l, Θ_v, μ. Every solve is exact on these pixels, so the cost cannot rise.
-    parts = all_parts(f, θ)
+    parts = all_parts!(f, θ)
     _update_radiometry!(f, θ, RadiometryBlockDescent(), (; light = true, vignetting = false, mu = false); parts)
     c0, rms0 = cost(f, θ)
     @printf("lighting solve; init cost %.4e rel-RMS %.4f\n", c0, rms0); flush(stdout)

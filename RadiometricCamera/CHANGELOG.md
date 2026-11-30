@@ -2,6 +2,12 @@
 
 ## 0.4.0 (unreleased; breaking)
 
+- **Calling conventions with no exemption** (audit6; `.argorder_allow` deleted, Core's `argorder_check.jl` gates with no
+  allow-list): `draws([T = Float64,] sampler, h_or_key, i)`, the type leading (was after the sampler), and
+  `all_parts!(f, θ)` (was `all_parts`, in Core's RETIRED_NAMES): it fills the state's device cache when that is empty.
+  VisualGeometryToolkitIO's camera body is written and read with the pixel frame leading,
+  `camera_json(frame, camera; length_unit)` and `camera_from_json(BoundedCamera, frame, body; length_unit)`.
+
 RadiometricCamera on VisualGeometryToolkitCore 0.14's estimation interface: every estimator is `solve(problem, algorithm)`
 (CommonSolve's verb, Core's front end), and a `FitResult` is read by field. No calibration number moves (below).
 

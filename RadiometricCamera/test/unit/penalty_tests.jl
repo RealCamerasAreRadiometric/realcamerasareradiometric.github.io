@@ -4,7 +4,7 @@
 # and the options' new keys. Each item is named "penalties: …".
 
 @testitem "penalties: the vignetting solve's Δ³ penalty, fixed and by GCV" setup = [RCFixtures] begin
-    using RadiometricCamera: all_parts, compute_mask, Focus, FocusSpline, Material, TexturedTarget, render_view, RenderSettings,
+    using RadiometricCamera: all_parts!, compute_mask, Focus, FocusSpline, Material, TexturedTarget, render_view, RenderSettings,
                              sphere_radius, with_vignetting
     using StaticArrays, LinearAlgebra, Random
     using VisualGeometryToolkitCore: exp_so3
@@ -29,7 +29,7 @@
     rng = Xoshiro(11)
     targets = [render_view(k, camera_t, poses[k], mat_t, light_t, board, st, masks[k]) .* (1 .+ 0.02 .* randn(rng, H, W, 3)) for k in 1:2]   # noisy photographs
     state() = calibration_problem(board, st, camera_0, poses, mat_t, light_t, targets; masks)
-    s0 = state(); parts = all_parts(s0.f, s0.u0)
+    s0 = state(); parts = all_parts!(s0.f, s0.u0)
     RC._update_vignetting!(s0.f, s0.u0, parts)
     s1 = state(); RC._update_vignetting!(s1.f, s1.u0, parts; smoothness_weight = 0.0)
     @test s1.u0.camera.vignetting.P == s0.u0.camera.vignetting.P                                           # weight 0: the unpenalized solve, bit for bit

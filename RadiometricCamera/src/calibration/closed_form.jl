@@ -9,7 +9,7 @@
 # analytic Jacobian columns of these blocks in the joint LM (per_view.jl, the parts kernel `_PartsAt`).
 #
 # Every per-pixel step runs on the state's backend (KernelAbstractions; the CPU backend is the same kernels, the test oracle): the
-# parts (`all_parts`, Core's `pointwise!` of `_PixelPartsAt`), the design rows of the QR solves (`_design_row!`) and the reductions
+# parts (`all_parts!`, Core's `pointwise!` of `_PixelPartsAt`), the design rows of the QR solves (`_design_row!`) and the reductions
 # of the cost and the normal equations (`_radiometry_cost_row!`, `_radiometry_normal_row!`, launched by Core's reductions, the precedent
 # of VisualGeometryToolkitEstimation's camera-regression refine). Only the solves' small systems are the host's.
 # ---------------------------------------------------------------------------
@@ -138,7 +138,7 @@ end
 
 The [`PixelParts`](@ref) of every masked pixel of every view (view order, then pixel order), the measured values `ϕ` (the
 measured channels per pixel, the same order) and their rows' weights `w` (weighting.jl: `Unweighted()`, or 1/σ per row), on the
-state's backend: what [`all_parts`](@ref) renders once and the closed-form solves read.
+state's backend: what [`all_parts!`](@ref) renders once and the closed-form solves read.
 """
 struct RadiometryParts{P, R, W}
     parts::P
@@ -148,12 +148,13 @@ end
 Base.length(p::RadiometryParts) = length(p.parts)
 
 """
-    all_parts(f::CalibrationData, θ::CalibrationParameters) -> RadiometryParts
+    all_parts!(f::CalibrationData, θ::CalibrationParameters) -> RadiometryParts
 
 The parts of every masked pixel, rendered once on the state's backend: Core's `pointwise!` of `_PixelPartsAt` (device/jacobian_kernels.jl) per view,
 in Float64 on every backend, as the nodal heights' path (`_height_float`): the closed-form solves are exact least squares on them.
+It fills `f`'s device cache when it is empty (the board and the pixel lists on the backend, built once): hence the `!`.
 """
-function all_parts(f::CalibrationData, θ::CalibrationParameters)
+function all_parts!(f::CalibrationData, θ::CalibrationParameters)
     be = f.backend
     dc = _ensure_device!(f, θ)
     board = _height_board(f, θ)                                                  # the Float64 board on the backend
@@ -384,12 +385,12 @@ function _weighted_system(f::CalibrationData, θ::CalibrationParameters, parts::
 end
 
 """
-    _update_lighting!(f, θ, parts = all_parts(f, θ)) -> s
+    _update_lighting!(f, θ, parts = all_parts!(f, θ)) -> s
 
 Linear least squares for the SH coefficients (per measured channel, `residual_channels`), all views stacked; a single-channel
 state's other channels follow the measured one (`tie_channels`).
 """
-function _update_lighting!(f::CalibrationData, θ::CalibrationParameters, parts::RadiometryParts = all_parts(f, θ))
+function _update_lighting!(f::CalibrationData, θ::CalibrationParameters, parts::RadiometryParts = all_parts!(f, θ))
     a = Matrix{Float64}(coefficients(θ.light))
     chs = residual_channels(f); nc = length(chs)
     A, b = _weighted_system(f, θ, parts, Val(:light))
@@ -416,7 +417,7 @@ function vignetting_smoothness(f::CalibrationData, θ::CalibrationParameters)
 end
 
 """
-    _update_vignetting!(f, θ, parts = all_parts(f, θ); smoothness_weight = 0.0, gcv_record = nothing) -> s
+    _update_vignetting!(f, θ, parts = all_parts!(f, θ); smoothness_weight = 0.0, gcv_record = nothing) -> s
 
 Linear least squares for the vignetting nodes (channels stacked, achromatic V),
 with the gauge `V(𝐜) = 1` held exactly (the centre's direction absent from `vignetting_basis(f, θ)`, `gauge_basis`). The unknowns are the free directions of `vignetting_basis(f, θ)`: a
@@ -431,7 +432,7 @@ free directions, `m̄` the mean positive eigenvalue of `DᵀD`: Core's `penalty_
 pushes the selection to `gcv_record` (a vector; `nothing`: not recorded). `0` is the unpenalized solve, unchanged; without a window
 of 4 free nodes along either axis there is no row and the solve is the unpenalized one.
 """
-function _update_vignetting!(f::CalibrationData, θ::CalibrationParameters, parts::RadiometryParts = all_parts(f, θ); smoothness_weight = 0.0, gcv_record = nothing)
+function _update_vignetting!(f::CalibrationData, θ::CalibrationParameters, parts::RadiometryParts = all_parts!(f, θ); smoothness_weight = 0.0, gcv_record = nothing)
     VgtkEstimation.check_penalty_weight(smoothness_weight, "_update_vignetting!: smoothness_weight")
     n_cp = n_control_points(θ.camera.vignetting)
     A, b = _weighted_system(f, θ, parts, Val(:vig))
@@ -469,12 +470,12 @@ function _gcv_selection(score, scale::Real, alg::VgtkEstimation.GeneralizedCross
 end
 
 """
-    _update_diffuse_weight!(f, θ, parts = all_parts(f, θ)) -> s
+    _update_diffuse_weight!(f, θ, parts = all_parts!(f, θ)) -> s
 
 Affine one-parameter least squares for μ: `Φ = S + μ (D − S)`, clamped to the state's `mu_bounds`: one Gauss–Newton step (exact: Φ is affine
 in μ) of the μ-only normal equations, the reduction kernel's (`radiometry_normal_equations`, the additive chart).
 """
-function _update_diffuse_weight!(f::CalibrationData, θ::CalibrationParameters, parts::RadiometryParts = all_parts(f, θ))
+function _update_diffuse_weight!(f::CalibrationData, θ::CalibrationParameters, parts::RadiometryParts = all_parts!(f, θ))
     _, g, H = radiometry_normal_equations(f, θ, parts; light = false, vignetting = false, mu = true, chart = false)
     H[1, 1] > 0 && (θ.mat = with_diffuse_weight(θ.mat, clamp(θ.mat.diffuse_weight - g[1] / H[1, 1], f.mu_bounds...)))
     return θ
@@ -549,7 +550,7 @@ RadiometryBlocks(θ::CalibrationParameters) = RadiometryBlocks(θ.light, θ.came
     RadiometryData(f, parts)
 
 The data of a radiometry refine ([`RadiometryBlocks`](@ref)): the calibration's data `f` (a [`CalibrationData`](@ref)) and their
-masked pixels' parts rendered once at the parameters refined ([`all_parts`](@ref)`(f, θ)`: the geometry, the material's other parameters
+masked pixels' parts rendered once at the parameters refined ([`all_parts!`](@ref)`(f, θ)`: the geometry, the material's other parameters
 and the quadrature fixed, so every solve is exact for them).
 """
 struct RadiometryData{F <: CalibrationData, P <: RadiometryParts}
@@ -678,13 +679,13 @@ _radiometry_sweep!(f::CalibrationData, θ::CalibrationParameters, parts, alg::Jo
     _lm_radiometry!(f, θ, parts; alg.optimizer, alg.stops, blocks.light, blocks.vignetting, blocks.mu, alg.verbose)
 
 """
-    _update_radiometry!(f, θ, alg, blocks; stops = _radiometry_stops(1), parts = all_parts(f, θ), gcv_record = nothing) -> θ
+    _update_radiometry!(f, θ, alg, blocks; stops = _radiometry_stops(1), parts = all_parts!(f, θ), gcv_record = nothing) -> θ
 
 THE radiometry refine of a calibration: `solve(RefineProblem(RadiometryData(f, parts), θ, blocks), alg; stops)` (θ in place), its GCV
 selections appended to `gcv_record` (a vector; `nothing`: not kept).
 """
 function _update_radiometry!(f::CalibrationData, θ::CalibrationParameters, alg::RadiometrySolve, blocks::NamedTuple;
-                             stops::VgtkCore.ToleranceStops = _radiometry_stops(1), parts::RadiometryParts = all_parts(f, θ), gcv_record = nothing)
+                             stops::VgtkCore.ToleranceStops = _radiometry_stops(1), parts::RadiometryParts = all_parts!(f, θ), gcv_record = nothing)
     r = VgtkCore.solve(VgtkCore.RefineProblem(RadiometryData(f, parts), θ, blocks), alg; stops)
     gcv_record === nothing || append!(gcv_record, r.metadata.gcv)
     return θ

@@ -49,12 +49,11 @@ end
 @inline _unit_eps(::Type{T}) where {T} = T(1//1000000000)
 
 """
-    draws(sampler, [::Type{T} = Float64,] h_or_key, i) -> (u₁, u₂)
+    draws([::Type{T} = Float64,] sampler, h_or_key, i) -> (u₁, u₂)
 
-Two `T`-typed uniforms in (0, 1) for sample `i` of a key hash `h` (counter-based, stateless). The type follows the sampler (Julia's
-order, as `rand(rng, T, dims)`: the sampler is the random stream).
+Two `T`-typed uniforms in (0, 1) for sample `i` of a key hash `h` (counter-based, stateless). The type leads (signatures.md).
 """
-@inline function draws(s::RadianceSampler, ::Type{T}, h::UInt64, i::Integer) where {T}
+@inline function draws(::Type{T}, s::RadianceSampler, h::UInt64, i::Integer) where {T}
     lo = _unit_eps(T); hi = one(T) - lo
     if s.hammersley
         u1, u2 = hammersley(T, i, s.N)
@@ -67,8 +66,8 @@ order, as `rand(rng, T, dims)`: the sampler is the random stream).
     h2 = _mix64(h1)
     return clamp(_bits_to_unit(T, h1), lo, hi), clamp(_bits_to_unit(T, h2), lo, hi)
 end
-@inline draws(s::RadianceSampler, ::Type{T}, k::SampleKey, i::Integer) where {T} = draws(s, T, key_hash(s, k), i)
-@inline draws(s::RadianceSampler, h_or_key::Union{UInt64, SampleKey}, i::Integer) = draws(s, Float64, h_or_key, i)
+@inline draws(::Type{T}, s::RadianceSampler, k::SampleKey, i::Integer) where {T} = draws(T, s, key_hash(s, k), i)
+@inline draws(s::RadianceSampler, h_or_key::Union{UInt64, SampleKey}, i::Integer) = draws(Float64, s, h_or_key, i)
 
 """Direction with local coordinates `(x, y, z)` in the frame `(t, b, n)`."""
 @inline local_to_world(t, b, n, x, y, z) = x * t + y * b + z * n
@@ -122,7 +121,7 @@ end
     Tu = typeof(ForwardDiff.value(zero(Tz)))
     pdf_guard = eps(Tu) * Tu(10000)
     for i in 1:s.N
-        u₁, u₂ = draws(s, Tu, h, i)
+        u₁, u₂ = draws(Tu, s, h, i)
         𝐧_h = sample_visible_normal(α, ω_l, u₁, u₂)
         ω′ = reflect(ω_l, 𝐧_h)
         cosα′ = ω′[3]
@@ -167,7 +166,7 @@ function radiance_parts(bd::TexturedTarget, m::Material, lt::EnvironmentLight{<:
     Tu = typeof(ForwardDiff.value(zero(T)))
     pdf_guard = eps(Tu) * Tu(10000)
     for i in 1:s.N
-        u₁, u₂ = draws(s, Tu, h, i)
+        u₁, u₂ = draws(Tu, s, h, i)
         𝐧_h = sample_visible_normal(α, ω_l, u₁, u₂)
         ω′ = reflect(ω_l, 𝐧_h)
         cosα′ = ω′[3]

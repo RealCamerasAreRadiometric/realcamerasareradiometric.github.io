@@ -33,13 +33,13 @@
         @test Jw ≈ wts[k] .* Ju rtol = 1e-12
     end
     # the closed-form blocks: the QR systems and the reductions' cost, Jᵀr and JᵀJ, every row under its weight
-    ppu = RC.all_parts(su.f, su.u0); ppw = RC.all_parts(sw.f, sw.u0)
+    ppu = RC.all_parts!(su.f, su.u0); ppw = RC.all_parts!(sw.f, sw.u0)
     W2 = reduce(vcat, wts)
     A, b = RC._weighted_system(sw.f, sw.u0, ppw, Val(:vig)); A0, b0 = RC._weighted_system(su.f, su.u0, ppu, Val(:vig))
     @test A == W2 .* A0 && b == W2 .* b0
     cu0, gu, Hu = RC.radiometry_normal_equations(su.f, su.u0, ppu; mu = false)
     s3 = state(; weights = [fill(3.0, length(w)) for w in wts])
-    c3, g3, H3 = RC.radiometry_normal_equations(s3.f, s3.u0, RC.all_parts(s3.f, s3.u0); mu = false)
+    c3, g3, H3 = RC.radiometry_normal_equations(s3.f, s3.u0, RC.all_parts!(s3.f, s3.u0); mu = false)
     @test isapprox(c3, 9cu0; rtol = 1e-12) && isapprox(Vector(g3), 9 .* Vector(gu); rtol = 1e-12) && isapprox(Matrix(H3), 9 .* Matrix(Hu); rtol = 1e-12)
     cw0 = RC.radiometry_normal_equations(sw.f, sw.u0, ppw; mu = false)[1]
     @test isapprox(cw0, RC.parts_cost(sw.f, sw.u0, ppw); rtol = 1e-14) && cw0 != cu0
@@ -140,7 +140,7 @@ end
             r2, J2 = NL.computeresjac(RC.static(1023), rg, NL.getvars(rg, pg.variables)...)
             @test maximum(abs, r1 .- r2) < 2e-3 * max(1.0, maximum(abs, r1)) && norm(J1 - J2) < 2e-3 * norm(J1)
         end
-        cc = RC.radiometry_normal_equations(sc.f, sc.u0, RC.all_parts(sc.f, sc.u0); mu = false); cg = RC.radiometry_normal_equations(sg.f, sg.u0, RC.all_parts(sg.f, sg.u0); mu = false)
+        cc = RC.radiometry_normal_equations(sc.f, sc.u0, RC.all_parts!(sc.f, sc.u0); mu = false); cg = RC.radiometry_normal_equations(sg.f, sg.u0, RC.all_parts!(sg.f, sg.u0); mu = false)
         @test isapprox(cg[1], cc[1]; rtol = 1e-3) && isapprox(Vector(cg[2]), Vector(cc[2]); rtol = 1e-3)
     end
 end

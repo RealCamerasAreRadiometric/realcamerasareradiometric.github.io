@@ -19,7 +19,7 @@
 # characterisation and the photograph kind a prediction must read its photographs under (the v1/v2 state's version step is retired
 # with them: old records are refused, never migrated).
 #
-# The camera body: "camera" VisualGeometryToolkitIO's bounded camera body (`camera_json(::BoundedCamera, frame; length_unit)`: the model's body — K in
+# The camera body: "camera" VisualGeometryToolkitIO's bounded camera body (`camera_json(frame, ::BoundedCamera; length_unit)`: the model's body — K in
 # COLMAP pixels and the lens record — the extent, the sensor's pitch and the lens coverage), "aperture" {"radius"} (a length),
 # "focus" the focus surface as a parametric record {"type", "nodes", "parameters", "unit": "1/m"} (the nodal inverse distances t̂ᵢ;
 # its type "sensor_thin_plate_spline", its nodes COLMAP pixels), "vignetting" VisualRadiometryToolkitIO's vignetting body (a camera without vignetting has none: saving it is refused there); a camera record also
@@ -71,10 +71,10 @@ _floats(v) = Float64[Float64(x::Real) for x in v]
 _with_metres(x) = VgtkCore.has_units(x) ? x : VgtkCore.with_unit(x, VgtkCore.m)
 
 # ---- the radiometric camera ----------------------------------------------------------------------------------------------------
-# The camera body: VisualGeometryToolkitIO's BOUNDED camera body (`camera_json(camera::BoundedCamera, frame; length_unit)`, camera_schema.jl, the body a
+# The camera body: VisualGeometryToolkitIO's BOUNDED camera body (`camera_json(frame, camera::BoundedCamera; length_unit)`, camera_schema.jl, the body a
 # camera store's entry and a rig sensor embed): the model's body (K in COLMAP pixels,
 # the lens record, a SplineLens's `{"spline": …}` too), the extent, the sensor's `pitch` when the camera is bounded by a physical `Sensor` and its `lens_coverage` (the image
-# circle) when the lens does not cover the whole sensor. Read back by `camera_from_json(BoundedCamera, body, frame; length_unit)`.
+# circle) when the lens does not cover the whole sensor. Read back by `camera_from_json(BoundedCamera, frame, body; length_unit)`.
 _aperture_body(u, c) = (radius = _len(c.aperture_radius, u),)
 
 """The lens of a camera body (VisualGeometryToolkitIO's bounded body: its pitch and lens coverage too). A non-central body — the record of the removed
@@ -83,7 +83,7 @@ function _lens_from_body(s, b, aperture)
     haskey(aperture, :radius_grid) && throw(ArgumentError(
         "the record holds a non-central camera (its aperture has a `radius_grid`): the non-central spline model is removed, every camera " *
         "is central; regenerate the record from a central start"))
-    return VgtkIO.camera_from_json(VgtkCore.BoundedCamera, b, VgtkCore.PixelFrame{:colmap}; length_unit = s.length_unit)
+    return VgtkIO.camera_from_json(VgtkCore.BoundedCamera, VgtkCore.PixelFrame{:colmap}, b; length_unit = s.length_unit)
 end
 
 _focus_body(f::Focus) = (type = FOCUS_TYPE, nodes = [Float64[n[1], n[2]] for n in f.nodes], parameters = Float64.(collect(f.t̂_i)),
@@ -102,7 +102,7 @@ end
 # (RC's own functions, not methods of JSON.lower / JSON.lift: the camera type is VisualRadiometryToolkitCore's and the style VisualGeometryToolkitIO's — a
 # method here would be type piracy; the kind `rc/radiometric_camera` is RC's)
 _camera_body(s::VgtkIO.VgioStyle, c::RadiometricCameraModel) = (
-    camera = VgtkIO.camera_json(c.geometric, VgtkCore.PixelFrame{:colmap}; length_unit = s.length_unit), aperture = _aperture_body(s.length_unit, c), focus = _focus_body(c.focus),
+    camera = VgtkIO.camera_json(VgtkCore.PixelFrame{:colmap}, c.geometric; length_unit = s.length_unit), aperture = _aperture_body(s.length_unit, c), focus = _focus_body(c.focus),
     vignetting = c.vignetting,
 )
 # A blur block's PLANE (VisualGeometryToolkitIO's blur body names it; its covariance's frame in memory): the print's blur is on the board's printed

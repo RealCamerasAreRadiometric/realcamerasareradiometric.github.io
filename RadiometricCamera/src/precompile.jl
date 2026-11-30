@@ -52,7 +52,7 @@
         # warping), Kannala–Brandt, OpenCV's 14 coefficients, the division lens and a fixed lens
         ds = pixel_camera(VgtkCore.Lens(VgtkCore.DoubleSphere(0.25, 0.4)))
         p = problem(ds)
-        parts = all_parts(p.f, p.u0)
+        parts = all_parts!(p.f, p.u0)
         VgtkCore.solve(VgtkCore.RefineProblem(RadiometryData(p.f, parts), p.u0), RadiometryBlockDescent())
         VgtkCore.solve(VgtkCore.RefineProblem(RadiometryData(p.f, parts), p.u0), JointRadiometry(optimizer))
         cost(p.f, p.u0); render_all(p.f, p.u0)

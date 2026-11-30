@@ -32,7 +32,7 @@
 # awaited). The stages:
 #
 #   forward        mask, render (on the backend), pixel (1000 × Φ_pixel), flux (the flux kernel of one view), cost (every view's residual)
-#   closed form    parts (all_parts), radiometry_normal_equations, linear_blocks (Θ_l → Θ_v → μ), linear_joint (the joint LM)
+#   closed form    parts (all_parts!), radiometry_normal_equations, linear_blocks (Θ_l → Θ_v → μ), linear_joint (the joint LM)
 #   per view       view_jacobian (record, dual chunks, parts, rows), view_products (JᵀJ, Jᵀr of that Jacobian),
 #                  view_normal_equations (the two), lm1_view, lm3_view (_lm_views!, 1 and 3 iterations)
 #   per tile       tile_normal_equations (every tile of one view: the batch and the tiles' rows and products),
@@ -158,9 +158,9 @@ function stages(c)
     add("flux", () -> (s = c.state(); () -> RC._flux_device(s.f, s.u0, k, RC.view_of(s.u0, k), s.u0.camera.vignetting, s.u0.mat, s.u0.light)))
     add("cost", () -> (s = c.state(); () -> cost(s.f, s.u0)[1]))
     # closed form
-    add("parts", () -> (s = c.state(); () -> length(RC.all_parts(s.f, s.u0))))
-    add("radiometry_normal_equations", () -> (s = c.state(); parts = RC.all_parts(s.f, s.u0); () -> RC.radiometry_normal_equations(s.f, s.u0, parts)))
-    radiometry(s, alg) = VgtkCore.solve(VgtkCore.RefineProblem(RC.RadiometryData(s.f, RC.all_parts(s.f, s.u0)), s.u0), alg)
+    add("parts", () -> (s = c.state(); () -> length(RC.all_parts!(s.f, s.u0))))
+    add("radiometry_normal_equations", () -> (s = c.state(); parts = RC.all_parts!(s.f, s.u0); () -> RC.radiometry_normal_equations(s.f, s.u0, parts)))
+    radiometry(s, alg) = VgtkCore.solve(VgtkCore.RefineProblem(RC.RadiometryData(s.f, RC.all_parts!(s.f, s.u0)), s.u0), alg)
     add("linear_blocks", () -> () -> (s = c.state(); radiometry(s, RC.RadiometryBlockDescent()); cost(s.f, s.u0)[1]))
     add("linear_joint", () -> () -> (s = c.state(); radiometry(s, RC.JointRadiometry(VgtkCore.LevenbergMarquardt(; damping = VgtkCore.LevenbergDamping()))); cost(s.f, s.u0)[1]))
     # per view
@@ -223,7 +223,7 @@ function inferred_types(c)
         "world_ray" => inferred(RC.world_ray, c.camera, c.poses[k], SVector(1.0, 1.0), SVector(0.0, 0.0, 0.0)),
         "calibration data" => (; type = string(typeof(s)), concrete = isconcretetype(typeof(s))),
         "cost(state)" => inferred(cost, s),
-        "all_parts(state)" => inferred(RC.all_parts, s),
+        "all_parts!(state)" => inferred(RC.all_parts!, s),
         "view_of(state, k)" => inferred(RC.view_of, s, k),
         "isbits(camera)" => (; type = string(isbitstype(typeof(c.camera))), concrete = isbitstype(typeof(c.camera))),
         "isbits(View)" => (; type = string(isbitstype(typeof(view))), concrete = isbitstype(typeof(view))),

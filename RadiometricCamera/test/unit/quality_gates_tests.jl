@@ -1,21 +1,21 @@
 # The package's tooling gates (package-cleanup Phase 6; RC 0.11.0): the calling conventions (argorder_check, Core's vendored copy,
-# against .argorder_allow — the allow-list only shrinks), Aqua's checks one at a time, ExplicitImports (no implicit import, no stale
+# with no allow-list), Aqua's checks one at a time, ExplicitImports (no implicit import, no stale
 # explicit one), the JET ratchet (the report count of the package alone may only fall) and the stack's no-duplication check.
 
 @testitem "quality: calling conventions (argorder_check)" begin
     using Test, RadiometricCamera
     import VisualGeometryToolkitCore
     include(joinpath(pkgdir(VisualGeometryToolkitCore), "test", "argorder_check.jl"))
-    allow = read_allowlist(joinpath(pkgdir(RadiometricCamera), ".argorder_allow"))
-    found = check(RadiometricCamera)
-    bad = [f for f in found if (f[1], f[2]) ∉ allow]
+    # no allow-list (the owner allows no exemptions): every finding fails
+    @test !isfile(joinpath(pkgdir(RadiometricCamera), ".argorder_allow"))
+    bad = check(RadiometricCamera)
     @test isempty(bad)
     isempty(bad) || foreach(f -> @warn("argument-order finding", f), bad)
-    @test all(a -> any(f -> (f[1], f[2]) == a, found), allow)                   # an allow-list entry that matches nothing is stale
-    # the radiance draws take their type after the sampler (Julia's `rand(rng, T, dims)`); the old order is a MethodError
+    # the radiance draws take their type first (a type argument leads); the old order is a MethodError
     s = RadiometricCamera.RadianceSampler(8)
-    @test_throws MethodError RadiometricCamera.draws(s, UInt64(7), 1, Float32)
-    @test RadiometricCamera.draws(s, Float32, UInt64(7), 1) isa NTuple{2, Float32}
+    @test_throws MethodError RadiometricCamera.draws(s, Float32, UInt64(7), 1)
+    @test RadiometricCamera.draws(Float32, s, UInt64(7), 1) isa NTuple{2, Float32}
+    @test RadiometricCamera.draws(s, UInt64(7), 1) === RadiometricCamera.draws(Float64, s, UInt64(7), 1)
 end
 
 @testitem "quality: Aqua" begin
