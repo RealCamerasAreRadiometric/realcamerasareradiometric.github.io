@@ -29,8 +29,7 @@
 [tool]
 siemens = "experiments/tools/opencv_calibrate_schoeps.py"     # from tag v0.10.0, with its siemens_board.py (imported from beside it)
 aprilgrid = "experiments/tools/opencv_calibrate_aprilgrid.py" # T. Harder's script of record of the AprilGrid sets, verbatim from tag v0.10.0 (frontends_history/scripts)
-converter = "experiments/tools/ocv_record.jl"                 # cv2.calibrateCamera's models (opencv_starts_20261117.toml)
-converter_fisheye = "experiments/tools/cvfisheye_record.jl"   # cv2.fisheye.calibrate's model: the port of T. Harder's frontends_history/scripts/cvfisheye_record.jl (v0.10.0)
+converter = "experiments/tools/ocv_record.jl"                 # cv2.calibrateCamera's models and cv2.fisheye.calibrate's: the ports of T. Harder's frontends_history/scripts/ocv_record.jl and cvfisheye_record.jl (v0.10.0), one reader of calibration.json since 2026-12-01 (the fisheye records of 2026-11-24 were written by cvfisheye_record.jl, merged into it: the same camera, the same check)
 commands = "experiments/tools/ocv_starts_20261124.sh"
 opencv = "5.0.0"                                              # cv2 of the records of record of 2026-11-07 … 09
 numpy = "2.2.6"
