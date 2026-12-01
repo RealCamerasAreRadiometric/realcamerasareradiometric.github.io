@@ -28,6 +28,11 @@ it. No calibration number moves: the golden outputs are unchanged.
 - The model of a camera record exports for a renderer outside Julia as
   `VisualGeometryToolkitIO.save(path, load_radiometric_camera(record).model)`: the same body under VisualRadiometryToolkitIO's schema.
 
+The paper project (experiments/, not part of the package): its two converters of OpenCV's calibration.json into a camera record
+(`tools/ocv_record.jl`, `tools/cvfisheye_record.jl`) each parsed the file; `ocv_record.jl` is now the one reader, for
+cv2.calibrateCamera's models and cv2.fisheye.calibrate's (chosen by the file's `model`), and `cvfisheye_record.jl` is deleted. The
+records it writes are the ones the two wrote.
+
 ## 0.5.0 (breaking)
 
 A breaking minor: RadiometricCamera moves to VisualRadiometryToolkitCore 0.3.0 and VisualRadiometryToolkitIO 0.1.3 (`[compat]`
