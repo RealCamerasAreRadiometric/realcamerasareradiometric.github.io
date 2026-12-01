@@ -57,7 +57,8 @@
                  ("src/chrome_evaluation.jl", "chrome_upstream(cfg, path, \"detect\""),                      # index ← detect
                  ("src/chrome_evaluation.jl", "chrome_upstream(cfg, path, \"index\""),                       # evaluate ← index
                  ("src/convergence.jl", "refinement_upstream(rc, cfg[\"upstream\"][\"radiometric_refinement\"], case, \"refine\""),   # ← refine
-                 ("src/convergence.jl", "refinement_upstream(rc, cfg[\"upstream\"][\"radiometric_refinement\"], case, \"start\""),    # ← start
+                 ("src/convergence.jl", "refinement_upstream(rc, cfg[\"upstream\"][\"radiometric_refinement\"], case, refinement_start_stage(rc)"),    # ← the start record its refinement starts from
+                 ("scripts/timing.jl", "refinement_upstream(TC.rc, TC.rc_path, TC.case, refinement_start_stage(TC.rc)"),    # the timed refinement ← its start record
                  ("src/convergence.jl", "chrome_upstream(cc, cpath, \"index\""),                             # ← the chrome index
                  ("src/warping_ablation.jl", "require_prepared(plan.rc, t, \"case \$(r.variant)\"; driver, config_path)"),   # ← decode
                  ("src/warping_ablation.jl", "foreach(id -> config_source(plan.rc, id), table_runs(t[\"pipeline\"]))"),       # ← the front ends' runs

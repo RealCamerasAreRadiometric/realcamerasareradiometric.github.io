@@ -1193,11 +1193,28 @@ parameters.json.
 """
 function refinement_product(cfg::AbstractDict, case::AbstractString)
     t = cfg["cases"][case]
-    up = haskey(cfg, "material_grid") ? Dict{String, Any}("material_grid" => material_grid_product(cfg, case).key) :
-                                        Dict{String, Any}("start" => start_product(cfg, case).key)
-    rec = Dict{String,Any}("experiment" => cfg["experiment"], "refine" => Dict(case => refinement_settings(t)), "upstream" => up)
+    s = refinement_start_product(cfg, case)
+    rec = Dict{String,Any}("experiment" => cfg["experiment"], "refine" => Dict(case => refinement_settings(t)),
+                           "upstream" => Dict{String, Any}(s.name => s.key))
     return driver_product("refine", rec; output = "parameters.json", experiment = variant_location(cfg, case))
 end
+
+"""
+    refinement_start_stage(cfg) -> String
+    refinement_start_product(cfg, case) -> Product
+
+The stage, and the product of `[cases.<case>]`, whose start record a refinement of `cfg` starts from — its iteration 0: the material
+grid's (`material_grid`, `material_grid_product`) in a config that states a `[material_grid]`, else the case's start (`start`,
+`start_product`). The refinement's key reads it (`refinement_product`), and so do the drivers that read a refinement with its start
+(the convergence, the timing).
+"""
+refinement_start_stage(cfg::AbstractDict) = haskey(cfg, "material_grid") ? "material_grid" : "start"
+refinement_start_product(cfg::AbstractDict, case::AbstractString) =
+    refinement_start_stage(cfg) == "material_grid" ? material_grid_product(cfg, case) : start_product(cfg, case)
+"""The resolved `[pipeline]` table `table` of a refinement of `cfg` from the start record `start_dir` (its `refinement_start_stage`'s
+product): at the α and η the material grid chose (`with_material_start`) from a material grid's record, else `table` itself."""
+refinement_table(cfg::AbstractDict, table::AbstractDict, start_dir::AbstractString) =
+    refinement_start_stage(cfg) == "material_grid" ? with_material_start(table, start_dir) : table
 
 """
     case_characterization(cfg, case) -> Union{Nothing, String}
@@ -1418,15 +1435,17 @@ const REFINEMENT_DRIVER = "scripts/radiometric_refinement.jl"
 """
     refinement_upstream(rc, rc_path, case, stage, what) -> dir
 
-The start or refine product (`stage`) of `[cases.<case>]` of the refinements' config `rc` (at `rc_path`) another driver (`what`)
-reads, produced on demand (`produce_upstream`): its driver on that case through the stage (`driver_run`: prepare, start[,
-material_grid, refine]), a GPU's when its [pipeline] runs on one (`runs_on_gpu`).
+The start, material grid or refine product (`stage`: "start", "material_grid", "refine") of `[cases.<case>]` of the refinements'
+config `rc` (at `rc_path`) another driver (`what`) reads, produced on demand (`produce_upstream`): its driver on that case through
+the stage (`driver_run`: prepare, start[, material_grid[, refine]]), a GPU's when its [pipeline] runs on one (`runs_on_gpu`). The
+start record a refinement starts from is the stage `refinement_start_stage(rc)`.
 """
 function refinement_upstream(rc::AbstractDict, rc_path::AbstractString, case::AbstractString, stage::AbstractString, what::AbstractString)
-    p = stage == "start" ? start_product(rc, case) : stage == "refine" ? refinement_product(rc, case) :
-        throw(ArgumentError("refinement_upstream: stage start or refine, got $(repr(stage))"))
-    return produce_upstream(p, what; driver_run(REFINEMENT_DRIVER, rc_path, stage == "start" ? "prepare,start" : "prepare,start,material_grid,refine"; case)...,
-                            gpu = runs_on_gpu(rc["cases"][case]))
+    p, stages = stage == "start" ? (start_product(rc, case), "prepare,start") :
+                stage == "material_grid" ? (material_grid_product(rc, case), "prepare,start,material_grid") :
+                stage == "refine" ? (refinement_product(rc, case), "prepare,start,material_grid,refine") :
+                throw(ArgumentError("refinement_upstream: stage start, material_grid or refine, got $(repr(stage))"))
+    return produce_upstream(p, what; driver_run(REFINEMENT_DRIVER, rc_path, stages; case)..., gpu = runs_on_gpu(rc["cases"][case]))
 end
 """
     run_refine(cfg, case; driver, config_path) -> dir
@@ -1450,7 +1469,7 @@ function run_refine(cfg::AbstractDict, case::AbstractString; driver::AbstractStr
         paths = pipeline_input_paths(p)                              # the table's inputs, resolved once (the start reads the same)
         sdir = if haskey(cfg, "material_grid")                       # from the material grid's start record, at the material it chose
             gdir = material_grid_dir(cfg, case; driver, config_path)
-            run_pipeline(with_material_start(p, gdir), dir; source, label = "$label, its [material] α and η the material grid's ($(basename(gdir)))",
+            run_pipeline(refinement_table(cfg, p, gdir), dir; source, label = "$label, its [material] α and η the material grid's ($(basename(gdir)))",
                          args = ["--start=$gdir"])
             gdir
         elseif start_reused(st)                                      # the start loaded: the refinement's own child
