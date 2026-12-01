@@ -1,6 +1,6 @@
 # =============================================================================
 # src/return_codes.jl — the VisualGeometryToolkitCore ReturnCode a run record names. Included where it is read: inside module
-# Figures (src/figures.jl, the tables' records: a row's convergence, never printed).
+# Figures (src/figures.jl, the tables' records: a row's convergence, never printed) and by src/panorama_example.jl (the rotation bundle's [expected] record).
 # =============================================================================
 import VisualGeometryToolkitCore as VgtkCore
 import VisualGeometryToolkitIO as VgtkIO
@@ -15,8 +15,9 @@ legacy spelling (`"converged"`, `"max_iterations"`): it reads through VisualGeom
 """
 function recorded_retcode(name::AbstractString)
     name in ("unfinished", "unrecorded") && return nothing
-    for c in instances(VgtkCore.ReturnCode.T)
-        string(c) == name && return c
-    end
-    return first(VgtkIO.termination_from_legacy(name))
+    rc = core_retcode(name)
+    return rc === nothing ? first(VgtkIO.termination_from_legacy(name)) : rc
 end
+
+"The VisualGeometryToolkitCore `ReturnCode` whose `string` is `name` (`\"Success\"`, `\"MaxIters\"`, …), or `nothing` for any other name."
+core_retcode(name::AbstractString) = (i = findfirst(c -> string(c) == name, instances(VgtkCore.ReturnCode.T)); i === nothing ? nothing : instances(VgtkCore.ReturnCode.T)[i])

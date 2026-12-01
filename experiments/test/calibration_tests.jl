@@ -149,7 +149,8 @@ end
             r"stage\[\d+\]\.phases\[\d+\]\.(gpu|per_item)",                   # (the same schema: a stage's phases, the warping ablation's)
             r"results_branch\.assets\[\d+\]\.submitted_only",                  # (the same schema)
             r"lenses\.[^.]+\.circle",                                           # a fact: the lens's image does not fill the sensor
-            r"require\[\d+\]\.optional"]                                       # a fact of the run of record's required experiment (absent is no error)
+            r"require\[\d+\]\.optional",                                       # a fact of the run of record's required experiment (absent is no error)
+            r"example\.(decode\.cache|registration\.check_tracks)"]             # PanoramaStitching's example's own keys (a panorama_vignetting config's [example])
     dirs = [joinpath(root, "experiments", "configs"), joinpath(root, "experiments", "test", "fixtures"), joinpath(root, "RadiometricCamera", "configs")]
     @test isempty(RC.boolean_switch_violations(dirs; data))
     # the lint catches a boolean switch where a config of record would carry one

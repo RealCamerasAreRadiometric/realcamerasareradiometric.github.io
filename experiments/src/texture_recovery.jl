@@ -44,19 +44,20 @@ using CairoMakie: Makie
 "The blur models compared: the calibration's camera as it is, and the chief ray alone."
 const TEXTURE_VARIANTS = ("learned", "pinhole")
 "The tables of a texture config of record (configs/experiments/texture_recovery_<set>.toml), at its current version (`TEXTURE_CONFIG_VERSIONS`)."
-const TEXTURE_TABLES = ("experiment", "inputs", "prepare", "upstream", "poses", "texture", "cgls", "report", "figures", "render", "folds", "compare")
+const TEXTURE_TABLES = ("experiment", "inputs", "prepare", "upstream", "poses", "texture", "cgls", "report", "figures", "render", "folds", "compare", "bands")
 """The texture config's versioned converter (Core's `ConfigVersions`): version 1 held the CGLS's stops in `[texture]` as
 `cgls_max_iter` and `cgls_rtol`; version 2 holds them in the solver's table, `[cgls.stops]` (`max_iter`, `rtol`: Core's
 `ToleranceStops`, the table rule's `[<algorithm>.stops]`)."""
 const TEXTURE_CONFIG_VERSIONS = VgtkCore.ConfigVersions("RadiometricCamera experiments: texture_recovery",
     VgtkCore.ConfigMigration(; tables = ["experiment", "inputs", "prepare", "upstream", "poses", "texture", "report", "figures", "render", "folds",
-                                         "compare", "_locations"],
+                                         "compare", "bands", "_locations"],
                              renames = ["texture.cgls_max_iter" => "cgls.stops.max_iter", "texture.cgls_rtol" => "cgls.stops.rtol"]);
     tables = [TEXTURE_TABLES..., "_locations"])
 "The keys of `[cgls.stops]`: Core's `ToleranceStops` of the page's CGLS solves."
 const TEXTURE_CGLS_STOPS_KEYS = ("max_iter", "rtol")
-"The optional tables of a texture config: the rotation of the split (`[folds]`) and the comparison of page runs (`[compare]`)."
-const TEXTURE_OPTIONAL_TABLES = ("folds", "compare")
+"""The optional tables of a texture config: the rotation of the split (`[folds]`), the comparison of page runs (`[compare]`) and the
+paper's figure (`[bands]`: the driver's stage bands, which checks the table — scripts/texture_recovery.jl `check_bands_table`)."""
+const TEXTURE_OPTIONAL_TABLES = ("folds", "compare", "bands")
 "The keys of `[folds]`: the rotations of the split (`split_roles`' `fold` 0 … rotations − 1; 0 the split of record)."
 const TEXTURE_FOLDS_KEYS = ("rotations",)
 """The keys of `[compare]`: the page runs compared (`runs`: name → a refine key in this results root), the run whose texture the others'

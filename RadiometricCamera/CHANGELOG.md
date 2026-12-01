@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `run_sensor(run, W, H)` is public and documented (it was internal): the run's sensor for its `W × H` photographs, the pixel
+  pitch the start converts a focal length with. The paper project's vignetting figure reads a case's focal length in pixels through it
+  (no second copy of the pitch). The code is unchanged.
+
 ## 0.4.2
 
 A patch: the package's code is unchanged. The camera test checked the camera's exact field list, which a camera part

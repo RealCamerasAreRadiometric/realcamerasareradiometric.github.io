@@ -104,6 +104,10 @@
     r = RC.load_image_region(rec)
     @test r.lens_coverage == e && r.extent == (W, H) && r.frames == m.frames
     @test RC.run_lens_coverage(RC.RunOptions(; camera = RC.CameraOptions(; lens_coverage = rec)), W, H) == e
+    # the run's sensor for its photographs: the image's pixels, the pitch the sensor width over the image's width
+    s = RC.run_sensor(RC.RunOptions(; camera = RC.CameraOptions(; sensor_mm = 35.6)), W, H)
+    @test s isa VgtkCore.Sensor
+    @test VgtkCore.ustrip(VgtkCore.mm, VgtkCore.px * s.pitch.width) ≈ 35.6 / W rtol = 1e-14
     # no fallback: a record of other photographs, a missing record, a record of another kind — each refused by name
     @test occursin("photographs, the run's are", thrown_message(() -> RC.run_lens_coverage(RC.RunOptions(; camera = RC.CameraOptions(; lens_coverage = rec)), W + 2, H)))
     @test occursin("no image-region record", thrown_message(() -> RC.run_lens_coverage(RC.RunOptions(; camera = RC.CameraOptions(; lens_coverage = rec * ".missing")), W, H)))

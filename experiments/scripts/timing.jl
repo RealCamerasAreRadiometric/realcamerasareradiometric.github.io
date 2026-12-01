@@ -8,8 +8,9 @@
 # Config of record: configs/supplement/timing.toml (a supplement experiment: its products under results_root()/supplement/timing/) (src/timing.jl).
 #
 # STAGES (each product keyed by only what it reads and the keys of the products it reads; <results>/supplement/timing/<stage>/<key>/)
-#   start    the timed case's start: scripts/radiometric_refinement.jl (prepare, start) on [upstream] radiometric_refinement, in a
-#            module of its own — that driver's own product, produced or loaded (UNTIMED: the decode and the initial guess)
+#   start    the timed case's start record, the one its refinement starts from: scripts/radiometric_refinement.jl (prepare, start,
+#            material_grid: `refinement_start_stage`) on [upstream] radiometric_refinement, in a module of its own — that driver's own
+#            product, produced or loaded (UNTIMED: the decode, the initial guess and the material start)
 #   time     per replicate (GPU, one job per GPU), bin/refine.jl --start=<the start> --repeat=<warmup + 1> on the case's [pipeline]:
 #            the warm-up solves, then the timed one; its timing.json from bin/refine.jl's TIMING / PARAMETERS lines, the GPU, the host
 #   record   the replicates gathered: timing_record.json, the supplement's runtime table (runtime-table.tex, the paper's table style),
@@ -32,8 +33,9 @@ const TC = timing_case(CFG)
 const REPLICATES = parse.(Int, cli_subset(ARGS, "replicate", string.(1:CFG["timing"]["replicates"]); what = "replicate"))
 const R = product_records(DRIVER, CFG_PATH)
 
-"The case's start product (untimed): the refinement driver's prepare and start of the base case, produced or loaded by its key."
-start_dir() = refinement_upstream(TC.rc, TC.rc_path, TC.case, "start", "the timing of $(TC.case)")
+"""The start record the case's refinement starts from (untimed): the refinement driver's prepare, start and material grid of the
+base case (`refinement_start_stage`), produced or loaded by its key."""
+start_dir() = refinement_upstream(TC.rc, TC.rc_path, TC.case, refinement_start_stage(TC.rc), "the timing of $(TC.case)")
 
 "The device this process holds (CUDA's name, the vendor's prefix dropped): the GPU the replicate's child process runs on."
 gpu_model() = replace(CUDA.name(CUDA.device()), r"^NVIDIA\s+" => "")
@@ -48,7 +50,7 @@ function run_time(r::Integer)
         require_prepared(TC.rc, t, "the timed case $(TC.case)"; driver = REFINEMENT_DRIVER, config_path = TC.rc_path)
         require_lens_coverage(TC.rc, t, "the timed case $(TC.case)")
         idir = init_start_dir(TC.rc, _start_init(TC.rc, TC.case), TC.case; driver = REFINEMENT_DRIVER, config_path = TC.rc_path)
-        pipe = resolve_pipeline(TC.rc, t; init_dir = idir)                 # run_refine's resolution (an [init] start's grid included)
+        pipe = refinement_table(TC.rc, resolve_pipeline(TC.rc, t; init_dir = idir), sdir)   # run_refine's resolution (an [init] start's grid, the material grid's α and η)
         log = run_pipeline(pipe, dir; source = relpath(TC.rc_path, projectdir()), label = "timing replicate $r of $(TC.case) (product $(p.key))",
                            args = ["--start=$sdir", "--repeat=$(CFG["timing"]["warmup"] + 1)"])
         rec = timing_replicate_record(log, dir; replicate = r, warmup = CFG["timing"]["warmup"], gpu = gpu_model(), host = gethostname(),
@@ -93,8 +95,8 @@ end
 const GPU_STAGES = gpu_stages(:start => [TC.rc["cases"][TC.case]], :time => [TC.rc["cases"][TC.case]])
 
 const STAGES = [
-    Stage(:start, "the timed case's start (scripts/radiometric_refinement.jl prepare, start: untimed)";
-          items = () -> [TC.case], product = c -> start_product(TC.rc, c), run = c -> start_dir()),
+    Stage(:start, "the timed case's start record, the one its refinement starts from (scripts/radiometric_refinement.jl prepare, start, material_grid: untimed)";
+          items = () -> [TC.case], product = c -> refinement_start_product(TC.rc, c), run = c -> start_dir()),
     Stage(:time, "per replicate, the warm-up and the timed refinement + write from the start (bin/refine.jl --repeat; one job per GPU)";
           items = () -> REPLICATES, product = r -> timing_product(CFG, TC, r), run = run_time),
     Stage(:record, "the replicates gathered: timing_record.json, the per-job table, the statement, numbers.tex";

@@ -4,7 +4,13 @@
 # on the device), `save_image_region` writes the `rc/image_region/v2.0` record (records.jl, IO's region body) and every consumer
 # reads that record — a run through `camera.lens_coverage` (`run_lens_coverage`). A set whose lens lights the whole sensor states
 # `camera.lens_coverage = "sensor"`: no record, the detector never runs (it fits spurious ellipses on fully lit board sets).
-"""The sensor of a run: Core's `Sensor` of the `W × H` image whose pitch is the sensor width `camera.sensor_mm` over `W` pixels."""
+"""
+    run_sensor(run, W, H) -> VisualGeometryToolkitCore.Sensor
+
+The sensor of the run `run` (its [`RunOptions`](@ref)) for its `W × H` photographs: Core's `Sensor` of the `W × H` image whose pixel
+pitch is the sensor width `camera.sensor_mm` over `W` pixels — the sensor the start builds for the photographs and converts a
+focal length (`camera.f_mm`) to pixels with. A caller that needs a run's lengths in pixels reads them through it.
+"""
 run_sensor(run::RunOptions, W::Integer, H::Integer) = VgtkCore.Sensor(VgtkCore.Size2(Int(W), Int(H)), _sensor_width(run) / W)
 
 """

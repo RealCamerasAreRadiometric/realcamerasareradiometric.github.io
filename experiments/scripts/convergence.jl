@@ -68,7 +68,7 @@ function panels(p)
             r = load_convergence_record(joinpath(produce_upstream(convergence_product(CFG, c), "the convergence record of $c";
                                                                   make = () -> run_convergence(CFG, c; driver = DRIVER, config_path = CFG_PATH),
                                                                   command = driver_run(DRIVER, CFG_PATH, "convergence"; case = c).command), CONVERGENCE_RECORD_FILE))
-            sdir = product_dir(start_product(rc, c)); rdir = product_dir(refinement_product(rc, c))
+            sdir = product_dir(refinement_start_product(rc, c)); rdir = product_dir(refinement_product(rc, c))
             d = detection_reprojection_series(sdir, rdir, r.iterations)
             h = r.thorlabs_px.motion_heldout
             for narrow in (false, true)
