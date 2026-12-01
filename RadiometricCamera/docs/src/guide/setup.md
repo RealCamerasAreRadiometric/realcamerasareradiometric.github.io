@@ -4,13 +4,13 @@
 CurrentModule = RadiometricCamera
 ```
 
-The package installs as the [Installation](../index.md#Installation) says, from Julia's General registry.
+The package installs as the [Installation](../index.md#Installation) says: Julia's General registry first, then CauRegistry, which holds the package.
 This page is for what the package does not install: the hardware a calibration runs on, and the data of the experiments.
 
 ## Clone
 
 The repository holds the package (`RadiometricCamera/`), the experiments that reproduce the paper (`experiments/`), the
-manuscript and the project page, and no data. Its environment resolves from Julia's General registry:
+manuscript and the project page, and no data. Its environment needs General alone (every dependency is there):
 
 ```bash
 git clone https://github.com/RealCamerasAreRadiometric/realcamerasareradiometric.github.io.git

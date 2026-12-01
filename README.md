@@ -19,11 +19,14 @@ The code, the experiments and the manuscript of the paper *Real Cameras are Radi
 Install the package (Julia 1.13 or later):
 
 ```julia-repl
+pkg> registry add General
+pkg> registry add https://github.com/prittjam/CauRegistry.jl
 pkg> add RadiometricCamera
 ```
 
-The package and the Visual Geometry Toolkit and Visual Radiometry Toolkit packages it builds on are registered in Julia's
-General registry. Only `RadiometricCamera/` is installed; the experiments and the manuscript are not downloaded with it. To run the experiments,
+The package is registered in [CauRegistry](https://github.com/prittjam/CauRegistry.jl) and will move to Julia's General
+registry; the Visual Geometry Toolkit and Visual Radiometry Toolkit packages it builds on are in General, which is added first
+because CauRegistry alone cannot resolve them. Only `RadiometricCamera/` is installed; the experiments and the manuscript are not downloaded with it. To run the experiments,
 clone the repository and instantiate both environments:
 
 ```sh
