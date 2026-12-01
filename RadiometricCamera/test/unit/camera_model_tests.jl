@@ -39,7 +39,8 @@
     @test RC.focus_point === VrtkCore.focus_point && RC.inverse_focus_distance === VrtkCore.inverse_focus_distance && RC.backproject === VgtkCore.backproject && RC.center_of_projection === VrtkCore.center_of_projection
     @test RC.backproject(v, SVector(5.0, 7.0), SVector(0.001, 0.0, 0.0)) === VrtkCore.aperture_direction(v.geometric, v.focus, SVector(5.0, 7.0), SVector(0.001, 0.0, 0.0))
     # the camera's in-focus blur is removed: no field, no constructor argument, no name of it
-    @test fieldnames(RadiometricCameraModel) == (:geometric, :focus, :aperture_radius, :vignetting) && fieldnames(View) == (:pose, :geometric, :focus, :r)
+    @test fieldnames(RadiometricCameraModel)[1:4] == (:geometric, :focus, :aperture_radius, :vignetting) && fieldnames(View) == (:pose, :geometric, :focus, :r)   # the camera's own parts lead; VisualRadiometryToolkitCore may append parts (0.2.1: spectral_sensitivity)
+    @test !any(n -> n in fieldnames(RadiometricCameraModel), (:blur, :in_focus_blur, :blur_sigmas))
     @test !any(n -> isdefined(RC, n), (:InFocusBlur, :NO_BLUR, :in_focus_blur, :blur_sigmas, :with_blur, :with_in_focus_blur, :set_camera!))
     @test !isdefined(RC, :_shared_camera) && !Base.ispublic(RC, :View) && !Base.ispublic(RC, :view_of)   # one camera, never parts
     @test RC.focus_point(c, SVector(5.0, 7.0)) == RC.focus_point(v, SVector(5.0, 7.0)) && RC.inverse_focus_distance(c, SVector(5.0, 7.0)) == RC.inverse_focus_distance(v, SVector(5.0, 7.0))

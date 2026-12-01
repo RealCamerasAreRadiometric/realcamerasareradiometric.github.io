@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.2
+
+A patch: the package's code is unchanged. The camera test checked the camera's exact field list, which a camera part
+appended by VisualRadiometryToolkitCore 0.2.1 (`spectral_sensitivity`, default `NoSpectralSensitivity()`) would fail. It now
+checks that the camera's four parts lead and that no in-focus blur field exists, which holds on VisualRadiometryToolkitCore 0.2.0
+and 0.2.1.
+
 ## 0.4.1
 
 A patch: the package's code is unchanged. Two tests failed in a registry install of 0.4.0 (`pkg> add RadiometricCamera`,
