@@ -1,10 +1,41 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (breaking)
 
+A breaking minor: RadiometricCamera moves to VisualRadiometryToolkitCore 0.3.0 and VisualRadiometryToolkitIO 0.1.3 (`[compat]`
+`"0.3.0"` and `"0.1.3"`; also the docs, benchmark, BlobBoards integration and experiments environments). The radiometric camera
+this package builds, refines and returns is VisualRadiometryToolkitCore's `RadiometricCameraModel`, so its breaking change is this
+package's too, as at the stack moves of 0.8.0 and 0.4.0. No calibration number moves: the golden outputs are unchanged.
+
+- **On VisualRadiometryToolkitCore 0.3.0.** The default spectral sensitivity of a camera, `NoSpectralSensitivity` in 0.2.1, is
+  renamed `BroadbandSensitivity` (no alias): each colour channel one effective broadband measurement, the spectrum integrated out.
+  A camera's type names it in its last parameter (`RadiometricCameraModel{L, F, T, V, BroadbandSensitivity}`). RadiometricCamera
+  named neither spelling before this release.
+- **Fixed: the camera's spectral sensitivity is carried through every rebuild from an estimate.** The decoded camera of both LMs
+  (`_extract_variables`, `_extract_variables_grid`: the bundle's `decode` and the per-iteration callback's) and a loaded state
+  (`load_state_into!`) rebuilt the camera positionally from its four estimated parts, which reset a fifth part, the spectral
+  sensitivity, to its default. They now replace the four parts of the incoming camera with VisualRadiometryToolkitCore's
+  replacers (`with_geometric`, `with_focus`, `with_aperture_radius`, `with_vignetting`; one internal function, `_with_estimate`),
+  and every other part is kept. The start composes its camera from a geometric camera, which has no spectral sensitivity: it takes
+  the default, as before.
+- **Breaking: a record refuses a camera whose spectral sensitivity is not the default.** The camera body of
+  `rc/radiometric_camera/v3.1` and `rc/calibration_state/v3.1` (`save_radiometric_camera`, `save_state`) holds the four parts, and
+  the camera read back has `BroadbandSensitivity()`. A camera with another spectral sensitivity is an `ArgumentError` naming it,
+  nothing written (it was written without it and read back with the default). No record schema changes.
 - `run_sensor(run, W, H)` is public and documented (it was internal): the run's sensor for its `W × H` photographs, the pixel
   pitch the start converts a focal length with. The paper project's vignetting figure reads a case's focal length in pixels through it
   (no second copy of the pitch). The code is unchanged.
+
+The paper project (experiments/, not part of the package) gains the generators of the paper's ported figures (Ties Harder's
+missing-paper-figures branch): the focus surfaces, the learned texture, the vignetting, the board warping and the board warping
+across lenses, the panoramas stitched with and without the learned vignetting, the teaser, and the detectors' bias on rendered
+sets with known truth; `regenerate_paper` runs the vignetting and board-warping figures in its one command. The radiometric
+refinement's material start is a grid search (stage `material_grid`, split over several GPUs with `--grid-parts=n`), and the
+Sigma 14 mm cases start from OpenCV's calibrations as the other lenses' do. The drivers are on RadiometricCamera 0.4's
+interface, PanoramaStitching 0.11's registration record and VisualRadiometryToolkitCore 0.2's descriptive names, and the
+experiments resolve the stack from the registries (no `[sources]` but RadiometricCamera's path). The inputs the branch adds are
+entries of record (`data/DATA_LOCATIONS.md`); the privacy rule is main's. One quality item of the package: the retired
+device tag `"cuda"` is still refused as a config value, except in PanoramaStitching's own keys of the sweeps' configs.
 
 ## 0.4.2
 

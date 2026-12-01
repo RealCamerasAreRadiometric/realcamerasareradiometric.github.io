@@ -432,7 +432,7 @@ function _extract_variables_grid(f::CalibrationData, θ::CalibrationParameters, 
     ap = vars[idx.aperture]::ApertureVar
     lens_new = _assemble_lens(lens0, vars, idx.patches)
     mv = vars[idx.material]::MaterialVar
-    camera = RadiometricCameraModel(lens_new, VgtkCore.model(vars[idx.focus]::_FocusBlock), ap.r, VgtkCore.model(vars[idx.vignetting]::VgtkCore.LinearSubspaceManifold))
+    camera = _with_estimate(θ.camera, lens_new, VgtkCore.model(vars[idx.focus]::_FocusBlock), ap.r, VgtkCore.model(vars[idx.vignetting]::VgtkCore.LinearSubspaceManifold))
     poses = [VgtkCore.model(vars[k]::VgtkCore.LeftRigidManifold6{Float64}) for k in idx.poses]
     return camera, poses, mv.mat, mv.surface, (vars[idx.lighting]::LightingVar).light
 end

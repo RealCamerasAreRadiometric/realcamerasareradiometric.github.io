@@ -101,10 +101,15 @@ end
 
 # (RC's own functions, not methods of JSON.lower / JSON.lift: the camera type is VisualRadiometryToolkitCore's and the style VisualGeometryToolkitIO's — a
 # method here would be type piracy; the kind `rc/radiometric_camera` is RC's)
-_camera_body(s::VgtkIO.VgioStyle, c::RadiometricCameraModel) = (
-    camera = VgtkIO.camera_json(VgtkCore.PixelFrame{:colmap}, c.geometric; length_unit = s.length_unit), aperture = _aperture_body(s.length_unit, c), focus = _focus_body(c.focus),
-    vignetting = c.vignetting,
-)
+# The body holds the camera's four parts; its spectral sensitivity is the default's, `BroadbandSensitivity()` (the reader's camera
+# takes it). A camera with another is refused here, never written without it and read back with the default.
+function _camera_body(s::VgtkIO.VgioStyle, c::RadiometricCameraModel)
+    c.spectral_sensitivity isa BroadbandSensitivity || throw(ArgumentError(
+        "a radiometric camera record holds the default spectral sensitivity, BroadbandSensitivity(); this camera's is " *
+        "$(nameof(typeof(c.spectral_sensitivity))), which the record cannot hold"))
+    return (camera = VgtkIO.camera_json(VgtkCore.PixelFrame{:colmap}, c.geometric; length_unit = s.length_unit),
+            aperture = _aperture_body(s.length_unit, c), focus = _focus_body(c.focus), vignetting = c.vignetting)
+end
 # A blur block's PLANE (VisualGeometryToolkitIO's blur body names it; its covariance's frame in memory): the print's blur is on the board's printed
 # plane, `TargetPlaneFrame{:board}` (a length², the record's `units.length`²; RC's one target). RC holds it unlabeled in memory (one board): the plane is stated at
 # the record's boundary and checked on read, so a block of another plane never lifts into it.
@@ -127,7 +132,7 @@ end
 function _camera_from_body(s::VgtkIO.VgioStyle, r)
     lens = _lens_from_body(s, r.camera, r.aperture)
     return RadiometricCameraModel(lens, _focus_from_body(r.focus), VgtkIO.meters(r.aperture.radius, s.length_unit),
-                                  JSON.lift(s, AbstractVignetting, r.vignetting))
+                                  JSON.lift(s, AbstractVignetting, r.vignetting), BroadbandSensitivity())   # the record's (`_camera_body`)
 end
 
 # ---- the observation model and the calibrated camera ------------------------------------------------------------------------------
@@ -236,6 +241,8 @@ end
 A [`CalibratedCamera`](@ref) as an `rc/radiometric_camera/v3.1` record (VisualGeometryToolkitIO's file boundary; see the file
 header of `records.jl` for the record): its geometric camera as VisualGeometryToolkitIO's camera or generic camera body, its aperture, focus surface
 and vignetting (VisualRadiometryToolkitIO's body), its observation model and its render settings. Lengths in `length_unit`.
+The record holds the default spectral sensitivity, `BroadbandSensitivity()` (the camera read back has it); a camera with another
+is an `ArgumentError`, nothing written.
 """
 function save_radiometric_camera(path::AbstractString, c::CalibratedCamera; length_unit = VgtkCore.mm, provenance::NamedTuple = (;))
     s = _style(length_unit)
@@ -463,7 +470,9 @@ A refinement's state as an `rc/calibration_state/v3.1` record (VisualGeometryToo
 radiometric camera, the radiometric target, the poses of the photographs (`names`, in order) as VisualGeometryToolkitIO's trajectory body, the light as VisualRadiometryToolkitIO's
 environment light body, the render settings, the photographs' observation model (`observation_model(f)`) and the page's ±y choice
 (`page_flip`, the Schöps front end's; omitted when `nothing`). `state` holds the fields [`load_state`](@ref) returns (`camera, target,
-poses, names, light, settings, observation, page_flip`). A run's labels (the iteration, the costs) go in `provenance`.
+poses, names, light, settings, observation, page_flip`). A run's labels (the iteration, the costs) go in `provenance`. The
+camera's spectral sensitivity is the default's, `BroadbandSensitivity()`, as in [`save_radiometric_camera`](@ref): a camera with
+another is an `ArgumentError`, nothing written.
 """
 save_state(path::AbstractString, f::CalibrationData, θ::CalibrationParameters, names; page_flip = nothing, provenance::NamedTuple = (;)) =
     save_state(path, (; camera = θ.camera, target = radiometric_target(f, θ), poses = θ.poses, names, light = θ.light, settings = f.settings,

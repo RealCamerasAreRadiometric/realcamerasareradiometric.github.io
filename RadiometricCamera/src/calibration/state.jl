@@ -295,6 +295,16 @@ function set_radiometric_target!(f::CalibrationData, θ::CalibrationParameters, 
 end
 """Replace the camera's vignetting V (Θ_v)."""
 set_vignetting!(θ::CalibrationParameters, v::AbstractVignetting) = (θ.camera = with_vignetting(θ.camera, v); θ)
+"""
+    _with_estimate(camera, geometric, focus, aperture_radius, vignetting) -> RadiometricCameraModel
+
+Internal: `camera` with the four parts the calibration estimates replaced (its geometric camera, focus surface, aperture radius and
+vignetting), by VisualRadiometryToolkitCore's replacers; every other part of `camera` (its spectral sensitivity) is kept. THE
+rebuild of a camera from an estimate: an LM's decoded variables (`_extract_variables`, `_extract_variables_grid`) and a loaded state
+(`load_state_into!`). A positional constructor would reset the parts it does not name to their defaults.
+"""
+_with_estimate(camera::RadiometricCameraModel, geometric, focus::Focus, aperture_radius::Real, vignetting::AbstractVignetting) =
+    with_vignetting(with_aperture_radius(with_focus(with_geometric(camera, geometric), focus), aperture_radius), vignetting)
 
 """
     set_pose!(θ::CalibrationParameters, k, pose::EuclideanMap) -> θ

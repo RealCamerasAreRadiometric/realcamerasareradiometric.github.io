@@ -9,7 +9,8 @@ function _state_page_flip(run::RunOptions, load_state)
     return Float64(sst.page_flip)
 end
 """Load a state ([`load_state`](@ref)) into `s` (the poses of the views by name; the camera's lens, focus and aperture; the target's
-material, warping and printed edge; the vignetting and the lighting when their sizes match). Returns `(vig_ok, light_ok)`. The state's
+material, warping and printed edge; the vignetting and the lighting when their sizes match); the run camera's other parts (its spectral
+sensitivity) are kept. Returns `(vig_ok, light_ok)`. The state's
 observation model must be the run's (`observation_model(f)`: the same sensor record, photograph kind and channel): a state continues,
 or predicts, only photographs read as it was estimated on — another is refused naming both. Under `sensor_model =`
 [`OffSensorModel`](@ref)`()` (`camera.sensor_model = "off"`) a state estimated under a sensor record continues a run that reads the
@@ -33,7 +34,7 @@ function load_state_into!(f::CalibrationData, θ::CalibrationParameters, sst, na
     light_ok = size(coefficients(sst.light)) == size(coefficients(θ.light))
     light_ok && (θ.light = sst.light)
     vig_ok = _same_field(c.vignetting, θ.camera.vignetting) && light_ok
-    θ.camera = RadiometricCameraModel(lens, c.focus, c.aperture_radius, vig_ok ? c.vignetting : θ.camera.vignetting)
+    θ.camera = _with_estimate(θ.camera, lens, c.focus, c.aperture_radius, vig_ok ? c.vignetting : θ.camera.vignetting)   # the run's other parts kept (a state records the four)
     return vig_ok, light_ok
 end
 

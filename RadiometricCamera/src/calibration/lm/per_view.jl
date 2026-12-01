@@ -802,8 +802,8 @@ The camera, the poses, the material, the surface and the lighting encoded in a p
 function _extract_variables(f::CalibrationData, θ::CalibrationParameters, vars::Vector, idx)
     lens_new = VgtkCore.with_model(geometric(θ), VgtkCore.model(vars[idx.distortion]::_LensBlock))
     mv = vars[idx.material]::MaterialVar
-    camera = RadiometricCameraModel(lens_new, VgtkCore.model(vars[idx.focus]::_FocusBlock), (vars[idx.aperture]::ApertureVar).r,
-                                    VgtkCore.model(vars[idx.vignetting]::VgtkCore.LinearSubspaceManifold))
+    camera = _with_estimate(θ.camera, lens_new, VgtkCore.model(vars[idx.focus]::_FocusBlock), (vars[idx.aperture]::ApertureVar).r,
+                            VgtkCore.model(vars[idx.vignetting]::VgtkCore.LinearSubspaceManifold))
     poses = [VgtkCore.model(vars[k]::VgtkCore.LeftRigidManifold6{Float64}) for k in idx.poses]
     return camera, poses, mv.mat, mv.surface, (vars[idx.lighting]::LightingVar).light
 end
