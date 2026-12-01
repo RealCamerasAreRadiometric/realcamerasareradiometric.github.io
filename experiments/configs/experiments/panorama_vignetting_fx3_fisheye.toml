@@ -4,7 +4,7 @@
 # are what configs/experiments/panorama_stitching_fx3_fisheye.toml composes its panoramas from.
 # The chain is PanoramaStitching's example of record, examples/panorama_vignetting/run.jl (its `run_example`, called by the driver,
 # not copied): the RAW frames decoded by VisualGeometryToolkitFeatures' load_raw (bin2), the rotations (register_rotations), the
-# camera's vignetting from the frames alone, interpolation free (fit_vignetting: every pixel of every frame at its centre is
+# camera's vignetting from the frames alone, interpolation free (PanoramaStitching's VignettingSelfCalibration: every pixel of every frame at its centre is
 # L(R_k·f)·V(u)), the seam scores before and after (score_seams) and the corrected and uncorrected panoramas (render_panorama).
 # [example] is that example's config less what the driver supplies from [inputs] below: the frames' folder, the camera and the
 # frames' sensor record (src/panorama_example.jl PANORAMA_EXAMPLE_INPUTS).
@@ -84,7 +84,7 @@ local_optimization_strategy = { type = "irls", loss = "tls" }   # the pairs' RAN
 max_trials = 10000
 min_trials = 100
 averaging_optimization_strategy = { type = "irls", loss = "huber", max_iter = 100 }   # the view graph's rotation averaging
-cycle_tol_deg = 2.0                                # the view-graph filters (Estimation's fit_filtered_rotation_averaging): a pair off a 3-cycle by more
+cycle_tol_deg = 2.0                                # the view-graph filters (Estimation's FilteredRotationAveraging): a pair off a 3-cycle by more
 orientation_tol_deg = 5.0                          # than this removed, then a pair off the averaged rotations by more than this
 bundle_optimization_strategy = { type = "triggs", loss = "welsch", efficiency_constant = 2.5 }   # ONE LM run, Welsch at 2.5 × σ̂ (the pairs' pooled scale)
 bundle_max_iter = 300                              # the LM run's iteration cap: above what the sweeps' bundles need to stop on their tolerances (about a hundred iterations), so the cap does not end them

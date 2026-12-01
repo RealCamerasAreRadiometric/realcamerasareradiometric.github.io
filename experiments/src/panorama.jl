@@ -118,7 +118,7 @@ camera → the common frame), `frame_map` and `plane_maps` (the frames' and the 
 Per candidate: the frames' gains `gains(v)` (K × 3, per frame and colour plane: ones for one exposure, or a fit with `v` held
 fixed); PanoramaStitching's `score_seams` of colour plane `plane` on the equirectangular raster of `seam_deg_per_pixel` (sampled in
 chunks of `chunk` pixels; the saturation masks dilated by `saturation_margin_px`); and its `render_panorama` on the raster of
-`deg_per_pixel`. Both rasters span the sweep's coverage (`coverage_extent`) in its level frame (`up_frame(sweep_up(rotations).up)`);
+`deg_per_pixel`. Both rasters span the sweep's coverage (`coverage_extent`) in its level frame (`up_frame` of the up direction PanoramaStitching's `RollFreeUp` solves for, `EstimationProblem(SweepUp, rotations)`);
 `rim_margin_px` and `fov_deg` bound every sample as they bound the sweep's own fit.
 
 Returns `images` (`slug => ` the rendered image, rows × columns × 3, NaN where no frame sees the pixel), `candidates` (`slug => `
@@ -127,7 +127,7 @@ its record: `label`, `seam_rms`, `seam_mad`, `seam_pixels`, `gains`, one `[g_R, 
 """
 function sweep_panoramas(sweep, candidates; gains, seam_deg_per_pixel::Real, deg_per_pixel::Real, chunk::Integer, plane::Integer,
                          rim_margin_px::Real, fov_deg::Real, saturation_margin_px::Real, say = println)
-    up = PanoramaStitching.up_frame(PanoramaStitching.sweep_up(sweep.rotations).up)   # the sweep's level frame
+    up = PanoramaStitching.up_frame(VgtkCore.solve(VgtkCore.EstimationProblem(PanoramaStitching.SweepUp, sweep.rotations), PanoramaStitching.RollFreeUp()).u)   # the sweep's level frame
     extent = PanoramaStitching.coverage_extent(sweep.lens, sweep.frames, sweep.rotations, up, sweep.frame_map)
     sview = PanoramaStitching.panorama_view(VgtkCore.Equirectangular(), extent, seam_deg_per_pixel; up)
     pview = PanoramaStitching.panorama_view(VgtkCore.Equirectangular(), extent, deg_per_pixel; up)

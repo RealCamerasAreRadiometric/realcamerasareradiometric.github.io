@@ -113,7 +113,7 @@ end
     @test commented(lines, "cases.a.pipeline", "masks.seed") === nothing
 end
 
-# PanoramaStitching's `fit_vignetting(…; saturation_margin_px)` is required (the symmetric saturation mask): every sweep of record
+# PanoramaStitching's vignetting self-calibration's `saturation_margin_px` (its [domain]) is required (the symmetric saturation mask): every sweep of record
 # states it in its [example.domain] as a commented literal, about 3 × that sweep's rotation-bundle RMS
 @testitem "config lock: every panorama sweep states its saturation margin" default_imports = false setup = [ConfigLock] begin
     using Test, TOML, RadiometricCamera

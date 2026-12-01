@@ -1,5 +1,5 @@
 # The panoramas of the pure-rotation sweeps (scripts/panorama_vignetting.jl, scripts/panorama_stitching.jl; src/panorama.jl,
-# src/panorama_example.jl, src/panorama_stitching.jl): the registration, fit_vignetting, score_seams and render_panorama are
+# src/panorama_example.jl, src/panorama_stitching.jl): the registration, the vignetting self-calibration, score_seams and render_panorama are
 # PanoramaStitching's, tested there on synthetic fisheye sequences. Here: the candidates as vignettings at a sensor point, the
 # maps' grid and rings — each on a case whose answer is known; the configs of record (each panorama_stitching config reads its
 # sweep's chain and its lens's large-aperture refinement); the sweep's camera (its camera of record bounded by the sweep's lens
@@ -154,7 +154,7 @@ end
 
 # The rotation bundle's termination as this project checks it (its Core ReturnCode, the retcode of the registration's bundle_fit;
 # src/panorama_example.jl check_bundle_retcode, check_registration; every panorama_vignetting config's [expected] bundle). The
-# bundle itself is PanoramaStitching's own test (refine_rotations), not restated here.
+# bundle itself is PanoramaStitching's own test (its RotationBundleProblem's refine), not restated here.
 @testitem "rotation bundle termination: the expected ReturnCode of each panorama config, checked against the recorded one" default_imports = false begin
     using Test
     using DrWatson

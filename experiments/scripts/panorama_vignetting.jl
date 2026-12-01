@@ -14,7 +14,7 @@
 #
 # STAGES (the run keyed by its config record and its inputs; <results>/panorama_vignetting/evaluate/<key>/, the example's config)
 #   evaluate   the example's chain: the RAW frames decoded (VisualGeometryToolkitFeatures' load_raw, cached in the example's set
-#              folder), their rotations (register_rotations), the sweep's own vignetting (fit_vignetting, interpolation free), the
+#              folder), their rotations (register_rotations), the sweep's own vignetting (VignettingSelfCalibration, interpolation free), the
 #              seam scores before and after (score_seams), the corrected and uncorrected panoramas (render_panorama); the fit's
 #              record, summary.md and run.log in the example's run
 #
@@ -47,7 +47,7 @@ evaluate(p) = produce(p; product_records(DRIVER, CFG_PATH)...) do dir
 end
 
 const STAGES = [
-    Stage(:evaluate, "the example's chain: decode, rotations, fit_vignetting, score_seams, panoramas (summary.md)";
+    Stage(:evaluate, "the example's chain: decode, rotations, the vignetting self-calibration, score_seams, panoramas (summary.md)";
           items = () -> [evaluate_product()], product = identity, run = evaluate),
 ]
 
