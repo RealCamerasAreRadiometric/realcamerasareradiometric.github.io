@@ -67,5 +67,7 @@
     @test isempty(bad)
     isempty(bad) || foreach(h -> println("a const that looks like a run setting (make it a required TOML key, or allow-list it with its reason): ",
                                          h[1], ":", h[2], " ", h[3]), bad)
-    @test all(n -> any(h -> h[3] == n, found), keys(ALLOWED))        # an allow-list entry that matches nothing is stale
+    # an allow-list entry that matches nothing is stale; judged in the repository only, where the experiments' sources are scanned too
+    # (an installed package has no experiments/, so the entries of its drivers match nothing there)
+    length(dirs) == 3 && @test all(n -> any(h -> h[3] == n, found), keys(ALLOWED))
 end

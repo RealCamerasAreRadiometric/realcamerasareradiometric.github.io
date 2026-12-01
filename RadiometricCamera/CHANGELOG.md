@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1
+
+A patch: the package's code is unchanged. Two tests failed in a registry install of 0.4.0 (`pkg> add RadiometricCamera`,
+`Pkg.test`), never in the repository's own run:
+- The README example's fresh-environment run developed the stack packages the package's `[sources]` took by path, a
+  TEMPORARY step of the solve branch. With those `[sources]` removed for 0.4.0 the list was empty and its `Pkg.develop` call
+  a `MethodError`. It now develops the package and adds every other package the install line names from the registries.
+- The no-configuring-constant item's stale-entry check counted the allow-list entries of the experiments' drivers, which
+  an installed package does not have. That check now runs in the repository only, where the experiments are scanned.
+
 ## 0.4.0 (unreleased; breaking)
 
 - **Calling conventions with no exemption** (audit6; `.argorder_allow` deleted, Core's `argorder_check.jl` gates with no
