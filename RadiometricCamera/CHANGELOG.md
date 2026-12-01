@@ -2,9 +2,6 @@
 
 ## 0.4.0 (unreleased; breaking)
 
-Registered in CauRegistry, after 0.2.0 (the owner's ruling). 0.3.0 below is the separate General line (RadiometricCamera on
-VisualGeometryToolkitCore 0.13.4): it was never registered in CauRegistry, so CauRegistry goes from 0.2.0 to 0.4.0.
-
 - **Calling conventions with no exemption** (audit6; `.argorder_allow` deleted, Core's `argorder_check.jl` gates with no
   allow-list): `draws([T = Float64,] sampler, h_or_key, i)`, the type leading (was after the sampler), and
   `all_parts!(f, θ)` (was `all_parts`, in Core's RETIRED_NAMES): it fills the state's device cache when that is empty.
