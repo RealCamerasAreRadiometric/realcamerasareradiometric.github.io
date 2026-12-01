@@ -4,7 +4,7 @@
 
 A feature minor, not breaking: the camera body of RadiometricCamera's records is VisualRadiometryToolkitIO's, and the records
 step up to `rc/radiometric_camera/v3.2` and `rc/calibration_state/v3.2`. RadiometricCamera moves to VisualRadiometryToolkitIO
-0.2.0 (`[compat]` `"0.2.0"`). Every record 0.5.0 reads still reads, number for number; a v3.2 record is new, and 0.5.0 refuses
+0.2.0 (`[compat]` `"0.2.0"`; the experiments' RadiometricCamera `"0.6"`). Every record 0.5.0 reads still reads, number for number; a v3.2 record is new, and 0.5.0 refuses
 it. No calibration number moves: the golden outputs are unchanged.
 
 - **The camera body is VisualRadiometryToolkitIO's, not a copy of it.** RadiometricCamera wrote and read its own restatement of the
