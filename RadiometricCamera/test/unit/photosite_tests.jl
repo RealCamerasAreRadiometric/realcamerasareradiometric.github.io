@@ -7,7 +7,7 @@
 
 @testsetup module PhotositeScene
     using RadiometricCamera: compute_mask, Focus, FocusSpline, Material, TexturedTarget, render_view, RenderSettings,
-                             sphere_radius, View, 𝔟
+                             sphere_radius, View
     using RadiometricCamera, StaticArrays
     using VisualGeometryToolkitCore: exp_so3
     using VisualRadiometryToolkitCore: TensorProductVignetting, with_control_points, EnvironmentLight, SphericalHarmonicMap
@@ -16,6 +16,7 @@
     const RC = RadiometricCamera
     include(joinpath(@__DIR__, "fixture_board.jl"))
     include(joinpath(@__DIR__, "fixture_camera.jl"))       # cam
+    include(joinpath(@__DIR__, "fixture_scene.jl"))        # two_view_scene
 
     export photosite_board, mosaic_of, noisy_mosaic, read_photosites
 
@@ -47,25 +48,10 @@
     "The mosaic `m` as the pipeline reads it (the entry point's photosite route, `RC._observe`): its linear photosite values on the raw grid and its valid green mask."
     read_photosites(m) = RC._observe(RC.Photosites(), m, trues(size(m)), "test", VgtkCore.SensorModel(), :G)
 
-    "The calibration fixture's two-view board, the renders and their compute masks."
-    function photosite_board(; W = 24, H = 24)
-        tex = fixture_board()
-        board = TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], tex; facing = [0.0, 0.0, 1.5])
-        lens_t = cam(VgtkCore.Lens(VgtkCore.DoubleSphere(0.25, 0.4)), 1.288 * W, (0.51 * W, 0.48 * H), W, H)
-        tps_t = FocusSpline(VgtkCore.grid_nodes(3, VgtkCore.Rect(0, 0, W, H)))
-        focus_t = Focus(tps_t, [1 / (1.5 + 0.1 * sin(3i)) for i in 1:9])
-        poses = [VgtkCore.EuclideanMap(SMatrix{3, 3}(exp_so3(SVector(π, 0.0, 0.0)) * exp_so3(SVector(0.15 * cos(k), 0.12 * sin(k), 0.1 * k))), SVector{3}(SVector(0.3 * cos(k), 0.3 * sin(k), 1.4 + 0.1 * k)); check = false) for k in 1:2]
-        vig_t = RC.gauge_center_value(let v = TensorProductVignetting((4, 4), VgtkCore.Rect(0, 0, W, H); degree = 2); g = range(-0.5, 0.5, length = 4); with_control_points(v, [1.0 - 0.4 * (g[i]^2 + g[j]^2) for i in 1:4, j in 1:4]) end)
-        camera_t = RadiometricCameraModel(lens_t, focus_t, 0.0386, vig_t)
-        b = 𝔟(board); r_SH = sphere_radius(b, [p.t for p in poses])
-        a_t = zeros(3, 9); a_t[:, 1] .= (2.0, 1.9, 1.8); a_t[:, 3] .= (0.4, 0.3, 0.2); a_t[:, 4] .= (0.1, 0.15, 0.2)
-        light_t = EnvironmentLight(SphericalHarmonicMap(a_t, 2), b, r_SH)
-        mat_t = Material(; roughness_ink = 0.12, roughness_paper = 0.35, refractive_index_ink = 1.65, refractive_index_paper = 1.33, diffuse_weight = 0.4)
-        st = RenderSettings(; n_𝐩 = 2, n_ρ = 2, n_φ = 6, N = 4)
-        masks = [compute_mask(camera_t, p, board, st; δ = 0.02, backend = RadiometricCamera.KernelAbstractions.CPU()) for p in poses]
-        renders = [render_view(k, camera_t, poses[k], mat_t, light_t, board, st, masks[k]) for k in 1:2]
-        return (; board, st, lens_t, tps_t, poses, camera_t, vig_t, mat_t, light_t, a_t, b, r_SH, masks, renders, W, H)
-    end
+    "The calibration fixture's two-view board, the renders and their compute masks (`two_view_scene`)."
+    photosite_board(; W = 24, H = 24) =
+        two_view_scene(Material(; roughness_ink = 0.12, roughness_paper = 0.35, refractive_index_ink = 1.65, refractive_index_paper = 1.33,
+                                diffuse_weight = 0.4); W, H)
 end
 
 @testitem "photosites: linear values on the raw grid, the valid green photosites the mask" setup = [RCFixtures, PhotositeScene] begin
@@ -99,7 +85,7 @@ end
 end
 
 @testitem "photosites: one residual per green photosite; the refinement recovers the camera; red and blue never enter" setup = [RCFixtures, PhotositeScene] begin
-    using RadiometricCamera: cost, Focus, run_lm!, View
+    using RadiometricCamera: cost, Focus, _lm_views!, View
     using StaticArrays, LinearAlgebra
     using Rotations: rotation_angle, RotMatrix
     import VisualGeometryToolkitCore as VgtkCore
@@ -111,9 +97,9 @@ end
     targets = [p[1] for p in ph]
     masks = [f.masks[k] .& ph[k][2] for k in 1:2]                                       # the compute mask AND the valid green photosites
     light_κ = EnvironmentLight(SphericalHarmonicMap(κ .* f.a_t, 2), f.b, f.r_SH)          # the encoding's scale is the lighting's
-    truth = CalibrationState(f.board, f.st, f.camera_t, f.poses, f.mat_t, light_κ, targets; masks, channel = 2)
-    @test all(k -> length(truth.ϕ[k]) == count(masks[k]), 1:2)                         # ONE residual per green photosite
-    c_truth = cost(truth)[1]
+    truth = calibration_problem(f.board, f.st, f.camera_t, f.poses, f.mat_t, light_κ, targets; masks, channel = 2)
+    @test all(k -> length(truth.f.ϕ[k]) == count(masks[k]), 1:2)                         # ONE residual per green photosite
+    c_truth = cost(truth.f, truth.u0)[1]
     # R/B perturbed: the photograph differs at red and blue photosites only, the mask and every residual are the same
     col = [VgtkCore.photosite_colors(m) for m in mosaics]
     pert = map(1:2) do k
@@ -122,22 +108,22 @@ end
     end
     ph2 = [read_photosites(m) for m in pert]
     @test all(k -> ph2[k][2] == ph[k][2] && ph2[k][1] != ph[k][1], 1:2)
-    truth2 = CalibrationState(f.board, f.st, f.camera_t, f.poses, f.mat_t, light_κ, [p[1] for p in ph2]; masks, channel = 2)
-    @test cost(truth2)[1] == c_truth && truth2.ϕ == truth.ϕ
+    truth2 = calibration_problem(f.board, f.st, f.camera_t, f.poses, f.mat_t, light_κ, [p[1] for p in ph2]; masks, channel = 2)
+    @test cost(truth2.f, truth2.u0)[1] == c_truth && truth2.f.ϕ == truth.f.ϕ
     # a perturbed camera (poses, lens) recovered from the green photosites alone: the truth to the 14-bit encoding
     camera_0 = RadiometricCameraModel(cam(VgtkCore.Lens(VgtkCore.DoubleSphere(0.15, 0.5)), 1.25 * f.W, (0.5 * f.W, 0.5 * f.H), f.W, f.H),
                                       Focus(f.tps_t, [1 / (1.5 + 0.1 * sin(3i)) for i in 1:9]), 0.0386, f.vig_t)
     poses_0 = [VgtkCore.retract(VgtkCore.LeftRigidManifold6(p), vcat(SVector(0.01, -0.008, 0.012), SVector(0.01, -0.01, 0.015))) for p in f.poses]
-    s = CalibrationState(f.board, f.st, camera_0, poses_0, f.mat_t, light_κ, targets; masks, channel = 2)
-    c0 = cost(s)[1]
-    run_lm!(s; maxiters = 100, reldcost = 1e-12, fixed = (:focus, :aperture, :vignetting, :lighting, :material))
-    @test cost(s)[1] < 1e-3 * c0 && cost(s)[1] <= 1.01 * c_truth + 1e-12
-    @test all(rad2deg(rotation_angle(RotMatrix{3}(s.poses[k].R' * f.poses[k].R))) < 1e-3 for k in 1:2)
-    @test maximum(abs, pinhole_θ(RC.geometric(s))[3:4] .- pinhole_θ(f.lens_t)[3:4]) < 1e-3 * f.W
+    s = calibration_problem(f.board, f.st, camera_0, poses_0, f.mat_t, light_κ, targets; masks, channel = 2)
+    c0 = cost(s.f, s.u0)[1]
+    _lm_views!(s.f, s.u0; stops = RC._calibration_stops(; max_iter = 100, ftol = 1e-12), damping = VgtkCore.LevenbergDamping(), fixed = (:focus, :aperture, :vignetting, :lighting, :material))
+    @test cost(s.f, s.u0)[1] < 1e-3 * c0 && cost(s.f, s.u0)[1] <= 1.01 * c_truth + 1e-12
+    @test all(rad2deg(rotation_angle(RotMatrix{3}(s.u0.poses[k].R' * f.poses[k].R))) < 1e-3 for k in 1:2)
+    @test maximum(abs, pinhole_θ(RC.geometric(s.u0))[3:4] .- pinhole_θ(f.lens_t)[3:4]) < 1e-3 * f.W
 end
 
 @testitem "photosites: the device evaluates the same residual" tags = [:gpu] setup = [RCFixtures, RCGPU, PhotositeScene] begin
-    using RadiometricCamera: build_problem, PerViewResidual
+    using RadiometricCamera: _build_problem, PerViewResidual
     import CUDA
     using CUDA: CUDABackend
     require_gpu()
@@ -147,15 +133,15 @@ end
         ph = [read_photosites(mosaic_of(r, κ)) for r in f.renders]
         masks = [f.masks[k] .& ph[k][2] for k in 1:2]
         light_κ = EnvironmentLight(SphericalHarmonicMap(κ .* f.a_t, 2), f.b, f.r_SH)
-        s_cpu = CalibrationState(f.board, f.st, f.camera_t, f.poses, f.mat_t, light_κ, [p[1] for p in ph]; masks, channel = 2, backend = RadiometricCamera.KernelAbstractions.CPU())
-        s_gpu = CalibrationState(f.board, f.st, f.camera_t, f.poses, f.mat_t, light_κ, [p[1] for p in ph]; masks, channel = 2,
+        s_cpu = calibration_problem(f.board, f.st, f.camera_t, f.poses, f.mat_t, light_κ, [p[1] for p in ph]; masks, channel = 2, backend = RadiometricCamera.KernelAbstractions.CPU())
+        s_gpu = calibration_problem(f.board, f.st, f.camera_t, f.poses, f.mat_t, light_κ, [p[1] for p in ph]; masks, channel = 2,
                                  backend = CUDABackend(; always_inline = true))
-        @test s_gpu.px == s_cpu.px                                                         # the same green photosites
-        prob_c, _ = build_problem(s_cpu); prob_g, _ = build_problem(s_gpu)
-        rc = get(prob_c.problem.costs, PerViewResidual{9})[1]; rg = get(prob_g.problem.costs, PerViewResidual{9})[1]
+        @test s_gpu.f.px == s_cpu.f.px                                                         # the same green photosites
+        prob_c, _ = _build_problem(s_cpu.f, s_cpu.u0); prob_g, _ = _build_problem(s_gpu.f, s_gpu.u0)
+        rc = filter(c -> c isa PerViewResidual{9}, prob_c.blocks)[1]; rg = filter(c -> c isa PerViewResidual{9}, prob_g.blocks)[1]
         r_c = RC.NLLSsolver.computeresidual(rc, RC.NLLSsolver.getvars(rc, prob_c.variables)...)
         r_g = RC.NLLSsolver.computeresidual(rg, RC.NLLSsolver.getvars(rg, prob_g.variables)...)
-        @test length(r_c) == length(r_g) == length(s_cpu.px[1]) && maximum(abs, r_c .- r_g) < 2e-3 * max(1.0, maximum(abs, r_c))
+        @test length(r_c) == length(r_g) == length(s_cpu.f.px[1]) && maximum(abs, r_c .- r_g) < 2e-3 * max(1.0, maximum(abs, r_c))
     end
 end
 

@@ -33,7 +33,7 @@
         "INPUT_PROVENANCE" => "a provenance text of calibrate.jl's records",
         "USAGE" => "a script's usage text",
         # ---- vocabulary: the spellings of legal or retired values ----
-        "NO_SENSOR_CHARACTERISATION" => "the retired value's spelling, refused by name",
+        "NO_SENSOR_CHARACTERIZATION" => "the retired value's spelling, refused by name",
         "SENSOR_LENS_COVERAGE" => "the spelling of `camera.lens_coverage`'s whole-sensor value (the TOML states it)",
         "RETIRED_IMAGE_CIRCLE_INPUTS" => "the retired input's path, refused by name",
         "BOUNDARY_ORDERS" => "the legal values of `grid.boundary_order` / `vignetting.boundary_order` (the TOML picks one)",
@@ -52,7 +52,6 @@
         "_NO_ROTATION_GAUGE" => "the empty gauge slice (no held coordinate), a sentinel",
         # ---- numerical machinery no experiment varies ----
         "WINDOW_MEMORY_FOOTPRINT" => "the device scheduler's memory estimate: how many blocks are in flight, never what they compute",
-        "LM_DAMPING" => "Levenberg's λ·I: the owner's ruling 2026-11-14 'one value, no option' (the retired key lm.iterator names it)",
         "_SAME_POSE_RTOL" => "a numerical identity: whether two representations of one pose are the same map (~4500 ulps), not a run setting")
     DEFERRED = Dict(
         "FRONTEND_DECODE_MODE" => "experiments/src/frontends.jl, frontends_runs.jl: removed by the schoeps-window branch",
@@ -68,5 +67,7 @@
     @test isempty(bad)
     isempty(bad) || foreach(h -> println("a const that looks like a run setting (make it a required TOML key, or allow-list it with its reason): ",
                                          h[1], ":", h[2], " ", h[3]), bad)
-    @test all(n -> any(h -> h[3] == n, found), keys(ALLOWED))        # an allow-list entry that matches nothing is stale
+    # an allow-list entry that matches nothing is stale; judged in the repository only, where the experiments' sources are scanned too
+    # (an installed package has no experiments/, so the entries of its drivers match nothing there)
+    length(dirs) == 3 && @test all(n -> any(h -> h[3] == n, found), keys(ALLOWED))
 end

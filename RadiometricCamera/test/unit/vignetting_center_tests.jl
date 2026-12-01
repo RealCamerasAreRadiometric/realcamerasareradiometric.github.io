@@ -16,16 +16,16 @@
     # 1. the centre of a parametric camera: K's principal point
     kb = cam(VgtkCore.KannalaBrandt(-0.05, 0.01, 0.0, 0.0), 300.0, (331.5, 228.25), W, H)
     @test RC.vignetting_center(kb) == SVector(331.5, 228.25)
-    # 2. of a SplineLens start: its K's principal point, which is the optical axis — the start is fitted by Estimation's fit_camera,
+    # 2. of a SplineLens start: its K's principal point, which is the optical axis — the start is fitted by Estimation's CameraRegression,
     # which turns its source onto the axis (RC 0.11.0): the lattice of a radially symmetric lens about (331.5, 228.25), and a resample
-    # of that lattice onto another (a SplineLens source: turned by optical_axis first)
-    g = RC.grid_model(kb, 13, 10)
+    # of that lattice onto another (a SplineLens source: turned by OpticalAxis first)
+    g = RC._image_start(kb, (13, 10)).camera
     @test RC.vignetting_center(g) == SVector{2, Float64}(VgtkCore.principal_point(VgtkCore.model(g).intrinsics)...)
     @test RC.vignetting_center(g) ≈ SVector(331.5, 228.25) atol = 0.05
-    r = RC.exact_start(g).camera                                                       # a SplineLens source: resampled exactly on its own lattice (m = 1)
-    axfit = VgtkEstimation.optical_axis(r)
-    @test VgtkCore.converged(axfit)                                                    # the axis converged here: the K tests below hold
-    ax = VgtkCore.estimate(axfit)                                                      # the resample's K principal point == its optical axis
+    r = RC._exact_start(g).camera                                                       # a SplineLens source: resampled exactly on its own lattice (m = 1)
+    axfit = VgtkCore.solve(VgtkCore.EstimationProblem(VgtkEstimation.CameraRegressionProblem(r)), VgtkEstimation.OpticalAxis())
+    @test VgtkCore.successful_retcode(axfit)                                           # the axis converged here: the K tests below hold
+    ax = axfit.u                                                                       # the resample's K principal point == its optical axis
     @test RC.vignetting_center(r) ≈ SVector{2, Float64}(VgtkCore.principal_point(ax.intrinsics)...) atol = 0.05
     @test RC.vignetting_center(r) ≈ SVector(331.5, 228.25) atol = 0.05
     # a bare model has no bound; anything else is no camera with a principal point the stack fits: refused with the reason
@@ -35,8 +35,8 @@
 
     # 3. the options: no centre keys; the retired ones are unknown keys (Core check_keys lists the allowed)
     o = RC.pipeline_options(Dict("vignetting" => Dict("model" => "radial", "chart" => "projective")))
-    @test o.vignetting.chart == :projective && RC.pipeline_options(RC.config_dict(o)) == o
-    @test !any(k -> haskey(RC.config_dict(o)["vignetting"], k), ("center", "center_px", "center_bound_px"))
+    @test last(o).vignetting.chart == RC.VrtkCore.ProjectiveChart() && RC.pipeline_options(RC.config_dict(o...)) == o
+    @test !any(k -> haskey(RC.config_dict(o...)["vignetting"], k), ("center", "center_px", "center_bound_px"))
     bad(t) = thrown_message(() -> RC.pipeline_options(Dict("vignetting" => t)))
     for k in ("center", "center_px", "center_bound_px")
         m = bad(Dict("model" => "radial", k => (k == "center" ? "fixed" : k == "center_px" ? [1.0, 2.0] : 100.0)))
@@ -60,16 +60,16 @@
     ol = RC.pipeline_options(Dict("vignetting" => Dict("model" => "radial", "node_count" => 16, "chart" => "linear")))
     # the projective chart at 19 nodes (Core 0.10.11's knots, T. Harder): 16 functions act on the fitted pixels, the linear 16's spacing
     op = RC.pipeline_options(Dict("vignetting" => Dict("model" => "radial", "node_count" => 19, "chart" => "projective")))
-    vl = RC._vignetting_spec(ol, Ws, Hs, nothing, c)[1]()
-    mkp, dp = RC._vignetting_spec(op, Ws, Hs, nothing, c); vp = mkp()
-    @test vl isa RadialVignetting && radial_chart(vl) == :linear && center(vl) == c
+    vl = RC._vignetting_spec(last(ol), Ws, Hs, nothing, c)[1]()
+    mkp, dp = RC._vignetting_spec(last(op), Ws, Hs, nothing, c); vp = mkp()
+    @test vl isa RadialVignetting && radial_chart(vl) == RC.VrtkCore.LinearChart() && center(vl) == c
     @test field_radius(vl) ≈ maximum(hypot(x - c[1], y - c[2]) for x in (0, Ws), y in (0, Hs))     # no box: r_max is the region's alone
-    @test vp == RadialVignetting(19, c, field_radius(vl); chart = :projective) && radial_chart(vp) == :projective
+    @test vp == RadialVignetting(19, c, field_radius(vl); chart = RC.VrtkCore.ProjectiveChart()) && radial_chart(vp) == RC.VrtkCore.ProjectiveChart()
     @test collect(knot_vectors(vp)[1]) == collect(projective_knots(19, 3)) && occursin("principal point", dp) && occursin("projective", dp)
     # the defaults of 0.11.4 (configs/default.toml): the projective chart, 19 nodes
-    @test RC.PipelineOptions().vignetting.chart === :projective && RC.PipelineOptions().vignetting.node_count == 19
+    @test RC.CalibrationSettings().vignetting.chart === RC.VrtkCore.ProjectiveChart() && RC.CalibrationSettings().vignetting.node_count == 19
     @test !occursin("FREE", dp)
-    @test RC.PipelineOptions().vignetting.model === RadialVignetting && !hasfield(RC.VignettingOptions, :size)   # the one field the pipeline builds
+    @test RC.CalibrationSettings().vignetting.model === RadialVignetting && !hasfield(RC.VignettingOptions, :size)   # the one field the pipeline builds
 
     # 5. the pin V(𝐜) = 1 is always held: no `pin_center` keyword, the state's start normalised, the free directions without the
     # centre's, the block without centre parameters
@@ -80,13 +80,14 @@
     @test Int(RC.NLLSsolver.nvars(vv)) == size(Z, 2) == VgtkCore.tangent_size(vv) && !hasfield(typeof(vv), :bound)
     u = zeros(size(Z, 2)); u[3] = 0.01
     @test center(VgtkCore.model(RC.NLLSsolver.update(vv, u))) == c && VgtkCore.model(RC.NLLSsolver.update(vv, u))(c) == v16(c)
-    @test !any(m -> any(k -> k === :pin_center || k === :center_free, Base.kwarg_decl(m)), methods(RC.CalibrationState))
-    @test !hasfield(RC.CalibrationState, :pin_center) && !hasfield(RC.CalibrationState, :vig_center_free)
+    @test !any(m -> any(k -> k === :pin_center || k === :center_free, Base.kwarg_decl(m)),
+               [methods(RC.CalibrationData); methods(RC.CalibrationParameters); methods(RC.calibration_problem)])
+    @test !any(T -> hasfield(T, :pin_center) || hasfield(T, :vig_center_free), (RC.CalibrationData, RC.CalibrationParameters))
     @test RC.gauge_center_value(v16)(c) ≈ 1.0
 
     # 6. _same_field: the centre and the chart count
     @test RC._same_field(v16, v16) && !RC._same_field(v16, with_center(v16, c + SVector(30.0, 0.0))) &&
-          !RC._same_field(v16, RadialVignetting(16, c, 2560.5; chart = :projective))
+          !RC._same_field(v16, RadialVignetting(16, c, 2560.5; chart = RC.VrtkCore.ProjectiveChart()))
 
     # 7. the records: Core's projective profile in a radiometric camera round-trips through IO's body
     mktempdir() do dir

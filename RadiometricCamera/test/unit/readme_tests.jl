@@ -43,7 +43,7 @@
     script = joinpath(env, "run.jl")
     write(script, """
     using Pkg
-    Pkg.develop(path = $(repr(root)); io = devnull)
+    Pkg.develop(Pkg.PackageSpec(path = $(repr(root))); io = devnull)
     isempty($(repr(registered))) || Pkg.add($(repr(registered)); io = devnull)
     readme = Module(:ReadmeSandbox)
     Base.include(readme, $(repr(joinpath(env, "readme_example.jl"))))

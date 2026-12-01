@@ -17,7 +17,7 @@
         "focus_surfaces" => ("panels", "figures"),
         "texture_recovery" => ("prepare", "detect", "sheet", "init", "refine", "folds", "evaluate", "fold_report", "compare", "report", "figures", "bands"),
         "frontends" => ("prepare", "detect", "init", "evaluate"),
-        "sensor_characterisation" => ("evaluate",),
+        "sensor_characterization" => ("evaluate",),
         "image_regions" => ("detect",),
         "distance_maps" => ("prepare",),
         "timing" => ("start", "time", "record"),
@@ -170,7 +170,7 @@ end
                          "chrome_evaluation_paper.toml",   # the chrome evaluation's paper stages: the sets, their tables and figures
                          "frontends.toml",
                          "chrome_index_grid.toml",   # the chrome index stage's comparison grid (a measurement: scripts/chrome_index_grid.jl)
-                         "sensor_characterisation.toml",   # the FX3's sensor characterisation (the refinements' sensor model record; D12)
+                         "sensor_characterization.toml",   # the FX3's sensor characterisation (the refinements' sensor model record; D12)
                          "image_regions.toml",   # the capture sets' image-region steps (scripts/image_regions.jl; 2026-11-15)
                          "distance_maps.toml",   # the printed boards' edge distance maps, read through [runs] (scripts/distance_maps.jl; 2026-11-16)
                          "convergence.toml",   # the bias of Schöps's method per LM iteration (scripts/convergence.jl; 2026-11-15)
@@ -213,8 +213,8 @@ end
         end
         # spot checks: the real-data budget of the runs of record (the 03.11 settings)
         rc = load_radiometric_refinement_config(experiment_config("radiometric_refinement"))
-        o = RadiometricCamera.pipeline_options(rc["cases"]["si30_bc5_warped"]["pipeline"])
-        @test o.io.channel == "G" && o.masks.samples_per_view == 8192 && o.lm.max_iter == 25 && o.rendering.N == 16 && o.rendering.hammersley
+        run, settings, alg, stops = RadiometricCamera.read_calibration(rc["cases"]["si30_bc5_warped"]["pipeline"]); o = (run, settings)
+        @test first(o).io.channel == "G" && last(o).masks.samples_per_view == 8192 && stops.max_iter == 25 && last(o).rendering.N == 16 && last(o).rendering.hammersley
         # the LM cap of every refinement case (owner 2026-11-14): 50 for the fisheye cases (still improving at 25), 25 for the others
         # (the 14 mm flattened by ~15; was 48 / 50)
         isfisheye(n) = occursin(r"^(ag10fe_|si27fe_|si30fe_)|fisheye", n)   # si30fe: the fisheye 30 cm set (2026-11-16)
@@ -231,7 +231,7 @@ end
         @test !any(r -> occursin("non-central", r["model"]) || endswith(r["chrome"], "_nc"), vcat((t["rows"] for t in values(gf["tables"]))...))
         rv = load_radiometric_refinement_config(projectdir("configs", "experiments", "radiometric_refinement_vignetting.toml"))
         @test sort(collect(keys(rv["cases"]))) == ["f4_$(l)_spline_warped" for l in lenses]
-        @test RadiometricCamera.pipeline_options(rv["cases"]["f4_tamron_spline_warped"]["pipeline"]).camera.fnumber == 2.8
+        @test first(RadiometricCamera.pipeline_options(rv["cases"]["f4_tamron_spline_warped"]["pipeline"])).camera.fnumber == 2.8
         # the board model is named in every case (owner ruling 2026-11-11), and every case's target is a print whose in-plane aspect and
         # skew are estimated (owner ruling 2026-11-13): [warping] inplane "aspect_skew" from the design as printed, not held, the
         # heights as each case states them. The former <base>_warped_print_error cases (radiometric_refinement_warping.toml) were
@@ -250,10 +250,10 @@ end
                 o = RadiometricCamera.pipeline_options(t["pipeline"])
                 if f == "radiometric_refinement.toml" && t["kind"] == "lens"
                     @test w["inplane"] == "none" && !haskey(w, "inplane_start") && w["degree"] == 1
-                    @test o.warping.inplane == "none"
+                    @test last(o).warping.inplane == "none"
                 else
                     @test w["inplane"] == "aspect_skew" && w["inplane_start"] == [0.0, 0.0]
-                    @test o.warping.inplane == "aspect_skew" && !("inplane" in o.fixed) && RadiometricCamera._surface_free(o, :inplane)
+                    @test last(o).warping.inplane == "aspect_skew" && !("inplane" in last(o).fixed)   # free: modelled and not held
                 end
             end
         end
@@ -285,7 +285,7 @@ end
         e = refused(x -> x["cases"][c]["images"] = "nope");                   @test e isa ArgumentError && occursin("prepare.nope", e.msg)
         e = refused(x -> x["experiment"]["name"] = "other");                  @test e isa ArgumentError && occursin("radiometric_refinement", e.msg)
         # the run keys: an input's provenance text never re-keys a run; a setting and the thread count do
-        k(cfg) = refine_product(cfg, c).key
+        k(cfg) = refinement_product(cfg, c).key
         c2 = deepcopy(good); c2["inputs"][raw]["provenance"] = "edited"
         @test k(c2) == k(good)
         c2 = deepcopy(good); c2["cases"][c]["pipeline"]["lm"]["max_iter"] = 13
@@ -295,7 +295,7 @@ end
         # a run is keyed by the inputs its table reads, not by every input of the config
         other = "aprilgrid400_14mm_ag_green_bc5_cv2_json"                    # ag30_bc5_warped's start, which si30_bc5_warped does not read
         c2 = deepcopy(good); c2["inputs"][other]["path"] = "elsewhere/bc5_fit.json"
-        @test k(c2) == k(good) && refine_product(c2, "ag30_bc5_warped").key != refine_product(good, "ag30_bc5_warped").key
+        @test k(c2) == k(good) && refinement_product(c2, "ag30_bc5_warped").key != refinement_product(good, "ag30_bc5_warped").key
         # its front end's run (a [runs] entry of frontends.toml) keys it by that run's key: another Schöps run re-keys it
         c2 = deepcopy(good); c2["runs"]["fx3_14mm_central30cm_schoeps_green"]["run"] = "schoeps.tamron17_siemens_w80"
         @test k(c2) != k(good)
@@ -360,13 +360,15 @@ end
     @testset "the keys of a start and a refinement: each keyed by only what it reads" begin
         db = load_radiometric_refinement_config(experiment_config("radiometric_refinement"))
         c = "si30_spline_warped"                                   # a Schöps-started spline: the case's own start state
-        ki(cfg) = start_product(cfg, c).key; kc(cfg) = refine_product(cfg, c).key
+        ki(cfg) = start_product(cfg, c).key; kc(cfg) = refinement_product(cfg, c).key
         c2 = deepcopy(db); c2["cases"][c]["pipeline"]["lm"]["max_iter"] = 3      # a refinement setting: the start is the same product
         @test ki(c2) == ki(db) && kc(c2) != kc(db)
+        resolved = RadiometricCamera.config_dict(RadiometricCamera.read_calibration(db["cases"][c]["pipeline"])...)
         for k in RadiometricCamera.REFINE_ONLY_KEYS                              # every refine-only key, RadiometricCamera's declaration
-            tb, key = split(k, '.')
+            v = foldl((t, p) -> t[p], split(k, '.'); init = resolved)            # its resolved value (the current key, a nested table's too)
+            v isa AbstractString && continue                                     # optimizer.type: one optimizer, no other value to set
+            tb, key = split(RadiometricCamera.config_key(db["cases"][c]["pipeline"], k), '.')   # the key as the case's version names it
             c2 = deepcopy(db); t = get!(c2["cases"][c]["pipeline"], tb, Dict{String, Any}())
-            v = getfield(getfield(RadiometricCamera.pipeline_options(db["cases"][c]["pipeline"]), Symbol(tb)), Symbol(key))
             t[key] = v isa Bool ? !v : v + 7                                     # another value than the case's
             @test ki(c2) == ki(db) && kc(c2) != kc(db)
         end
@@ -385,14 +387,14 @@ end
         end
         @test !haskey(start_settings(db["cases"][c]), "start_from_init") && !haskey(start_settings(db["cases"][c]), "kind")
         @test !haskey(get(start_settings(db["cases"][c])["pipeline"], "lm", Dict()), "max_iter")
-        @test haskey(refine_settings(db["cases"][c])["pipeline"], "lm") && keys(refine_settings(db["cases"][c])["pipeline"]["lm"]) ⊆ Set(["max_iter", "max_time"])
+        @test haskey(refinement_settings(db["cases"][c])["pipeline"], "lm") && keys(refinement_settings(db["cases"][c])["pipeline"]["lm"]) ⊆ Set(["max_iter", "max_time"])
         @test RadiometricCamera.start_pipeline_table(db["cases"][c]["pipeline"]) == start_settings(db["cases"][c])["pipeline"] &&
-              last(RadiometricCamera.split_refine_only(db["cases"][c]["pipeline"])) == refine_settings(db["cases"][c])["pipeline"]
+              last(RadiometricCamera.split_refine_only(db["cases"][c]["pipeline"])) == refinement_settings(db["cases"][c])["pipeline"]
         # the start's key reads what RC's start reads (code review 0.11.0, finding 5): no output key (io.out, lm.log) keys a start
         let t = merge(deepcopy(db["cases"][c]), Dict("pipeline" => merge(deepcopy(db["cases"][c]["pipeline"]),
                                                      Dict("io" => merge(get(db["cases"][c]["pipeline"], "io", Dict()), Dict("out" => "/x")), "lm" => Dict("log" => "lm.tsv", "max_iter" => 3)))))
             @test !haskey(start_settings(t)["pipeline"]["io"], "out") && !haskey(get(start_settings(t)["pipeline"], "lm", Dict()), "log")
-            @test RadiometricCamera.pipeline_options(start_settings(t)["pipeline"]) == RadiometricCamera.start_options(RadiometricCamera.pipeline_options(t["pipeline"]))
+            @test RadiometricCamera.pipeline_options(start_settings(t)["pipeline"]) == RadiometricCamera.start_options(RadiometricCamera.pipeline_options(t["pipeline"])...)
         end
         @test resolve_pipeline(db, start_settings(db["cases"][c]); produce = false)["io"] isa AbstractDict      # the start table resolves without an init's grid
         @test all(id -> db["inputs"][id]["stage"] != "evaluate", table_inputs(db, resolve_pipeline(db, start_settings(db["cases"][c]); produce = false)))
@@ -410,7 +412,7 @@ end
         rj(p) = VgtkIO.read_record(p)
         gt = joinpath(F, "gt", "poses.json"); truth = "lens:" * joinpath(F, "truth_lens.json")
         # reprojection_vectors: a Kannala–Brandt lens (Core's project) and a grid lens (Core's project of its generic model), both
-        # through Core's projection (RadiometricCamera's _project_from)
+        # through Core's projection (RadiometricCamera's project_points)
         for (tag, kind) in (("kb", "lens"), ("grid", "grid"))
             reprojection_vectors(gt, "$kind:" * joinpath(F, "$(tag)_lens.json"), joinpath(F, "$(tag)_poses.json"), joinpath(T, "$tag.json"))
             O = rj(joinpath(T, "$tag.json")); e = rj(joinpath(F, "expected_reprojection.json"))[tag]
@@ -595,14 +597,13 @@ end
     cpu = RadiometricCamera.rc_backend("cpu")
     for model in (VgtkCore.SensorModel(),)
         img = RadiometricCamera.raw_green_image(mo; sensor_model = model, device = cpu)
-        @test isequal(img, Array(VgtkFeatures._bilinear_green(Float32, cpu, mo, model).value))
+        # Features' public bilinear green: the one kernel its mosaic detectors read (its docstring's contract, Features' tests' to hold)
+        @test isequal(img, Array(VgtkFeatures.bilinear_green(Float32, mo; sensor_model = model, device = cpu).value))
     end
-    feat = read(joinpath(pkgdir(VgtkFeatures), "src", "raw_green.jl"), String)
-    @test count("_bilinear_green(Float32, device, m, sensor_model)", feat) == 1        # detect_sfop(m::RawMosaic)'s image: the same call
     drv = read(srcdir("drivers.jl"), String); che = read(srcdir("chrome_evaluation.jl"), String); fe = read(srcdir("frontends.jl"), String)
     @test occursin("Base.invokelatest(RadiometricCamera.raw_green_image, Float32, m; sensor_model = models[i], device)", drv)   # the decode
-    @test occursin("raw_sensor_models(files, characterisation;", drv) && occursin("raw_sensor_models(files, spec;", che)   # one model resolution
-    @test occursin("mode = t[\"image\"]", fe) && occursin("characterisation = config_input(cfg, t[\"sensor_characterisation\"])", fe)
+    @test occursin("raw_sensor_models(files, characterization;", drv) && occursin("raw_sensor_models(files, spec;", che)   # one model resolution
+    @test occursin("mode = t[\"image\"]", fe) && occursin("characterization = config_input(cfg, t[\"sensor_characterization\"])", fe)
     @test RadiometricCamera.GEOMETRY_IMAGES == ("raw_green", "luma") && DETECT_IMAGES === RadiometricCamera.GEOMETRY_IMAGES   # one vocabulary
     @test "raw_green" in RAW_MODES && !("green" in RAW_MODES)
 
@@ -622,13 +623,13 @@ end
     # error naming the key, and another image (the decoded images' luma, the retired green cells) is refused
     path = projectdir("configs", "experiments", "frontends.toml")
     cfg = TOML.parsefile(path)
-    @test all(t -> t["image"] == "raw_green" && t["sensor_characterisation"] == "fx3_sensor_characterisation", values(cfg["cases"]))
+    @test all(t -> t["image"] == "raw_green" && t["sensor_characterization"] == "fx3_sensor_characterization", values(cfg["cases"]))
     @test frontend_decode_product(cfg, "zoom48_f10_siemens").record["frame_map"] == decoded_frame("raw_green").record
     edited(f) = (c = deepcopy(TOML.parsefile(path)); f(c["cases"]["zoom48_f10_siemens"]); p = joinpath(mktempdir(), "frontends.toml");
                  open(io -> TOML.print(io, c), p, "w"); p)
     @test occursin("image", thrown_message(() -> load_frontends_config(edited(t -> delete!(t, "image")))))
     @test occursin("retired", thrown_message(() -> load_frontends_config(edited(t -> t["image"] = "green_cells"))))
     @test occursin("raw_green", thrown_message(() -> load_frontends_config(edited(t -> t["image"] = "luma"))))
-    @test occursin("sensor_characterisation", thrown_message(() -> load_frontends_config(edited(t -> delete!(t, "sensor_characterisation")))))
+    @test occursin("sensor_characterization", thrown_message(() -> load_frontends_config(edited(t -> delete!(t, "sensor_characterization")))))
     @test frontend_decode_product(cfg, "zoom48_f10_siemens").record["cases"]["zoom48_f10_siemens"]["image"] == "raw_green"   # keyed by its image
 end

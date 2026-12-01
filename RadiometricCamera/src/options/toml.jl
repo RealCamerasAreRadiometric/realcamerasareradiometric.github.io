@@ -1,14 +1,15 @@
 # ---------------------------------------------------------------------------
-# The options of the calibration pipeline: ONE value, `PipelineOptions`, read from TOML.
+# The options of the calibration pipeline, read from TOML: TWO values, the run's `RunOptions` (its data and input/output) and the
+# calibration's `CalibrationSettings` (the algorithm's typed settings), each table in one of them.
 #
 # A run is configured by a TOML file of tables (`[io]`, `[frontend]`, `[camera]`, `[grid]`, `[focus]`, `[masks]`, `[rendering]`,
-# `[lighting]`, `[material]`, `[vignetting]`, `[warping]`, `[edge]`, `[lm]`, `[sweep]`, `[resume]`, `[selfcheck]`, `[compute]`), one struct per
+# `[lighting]`, `[material]`, `[vignetting]`, `[warping]`, `[edge]`, `[optimizer]` (version 1: `[lm]`), `[levenberg_marquardt.stops]` (version 3: in `[optimizer]`), `[sweep]`, `[resume]`, `[selfcheck]`, `[compute]`), one struct per
 # table. The defaults are stated ONCE, in configs/default.toml (every field's keyword default reads it, tables.jl); a key absent from a config takes it. An unknown table or
 # key is refused (`ArgumentError` naming it and the allowed keys), never ignored. An enumerated choice is a tag of a `TagRegistry`
 # (VisualGeometryToolkitCore's one tag → type map): `FRONTEND_TAGS`, `VIGNETTING_TAGS`, `BACKEND_TAGS`.
 #
-#   pipeline_options(path_or_dict; set = ["lm.max_iter=2", …]) -> PipelineOptions     the reader (`set`: dotted-key overrides)
-#   config_dict(opts) -> Dict{String, Any}                                              the writer (the run record; reads back equal)
+#   pipeline_options(path_or_dict; set = ["levenberg_marquardt.stops.max_iter=2", …]) -> (run, settings)  the reader (`set`: dotted-key overrides)
+#   config_dict(run, settings) -> Dict{String, Any}                                     the writer (the run record; reads back equal)
 #   PIPELINE_PATH_KEYS, PIPELINE_OUTPUT_KEYS                                            the keys that name an input / an output path
 #
 # configs/default.toml states every key with its default and one comment each: every table field's keyword default reads it (tables.jl).
@@ -21,11 +22,11 @@
 """
 The keys (`table.key`) whose values name an INPUT file or directory of a run: what a driver resolves against its data root and
 records as the run's inputs. `io.init` is a model spec, `lens:<path>` or `grid:<path>`. Every `String` option of
-[`PipelineOptions`](@ref) is here, in `PIPELINE_OUTPUT_KEYS` or in `_NOT_PATH_KEYS` (the suite checks the three cover
+[`RunOptions`](@ref) and [`CalibrationSettings`](@ref) is here, in `PIPELINE_OUTPUT_KEYS` or in `_NOT_PATH_KEYS` (the suite checks the three cover
 the options): a new string option has to be declared one or the other.
 """
 const PIPELINE_PATH_KEYS = ("io.images", "io.init", "io.render_state", "io.raw", "frontend.session", "frontend.schoeps",
-                            "frontend.texture", "frontend.texture_features", "camera.lens_coverage", "camera.sensor_characterisation", "edge.sdf",
+                            "frontend.texture", "frontend.texture_features", "camera.lens_coverage", "camera.sensor_characterization", "edge.sdf",
                             "resume.state", "selfcheck.poses")
 """
     names_input_path(key, value) -> Bool
@@ -35,22 +36,23 @@ string, except `camera.lens_coverage = "sensor"` (`SENSOR_LENS_COVERAGE`: the wh
 """
 names_input_path(key::AbstractString, v) =
     key in PIPELINE_PATH_KEYS && v isa AbstractString && !isempty(v) && !(key == "camera.lens_coverage" && v == SENSOR_LENS_COVERAGE)
-"""The keys whose values name an OUTPUT: the run's directory `io.out`, the LM's log `lm.log`."""
-const PIPELINE_OUTPUT_KEYS = ("io.out", "lm.log")
+"""The keys whose values name an OUTPUT: the run's directory `io.out`, the optimizer's log `io.optimizer_log` (version 3:
+`optimizer.log`, version 1: `lm.log`) — the driver's (`calibration_checkpoints`)."""
+const PIPELINE_OUTPUT_KEYS = ("io.out", "io.optimizer_log")
 # the string options that are no path (a tag-like choice)
 const _NOT_PATH_KEYS = ("io.channel", "warping.inplane", "camera.sensor_model")
 
 # ---- derived values the pipeline reads -------------------------------------------------------------------------------------------
 """The sensor width as a length quantity (`camera.sensor_mm` mm)."""
-_sensor_width(opts::PipelineOptions) = opts.camera.sensor_mm * VgtkCore.mm
+_sensor_width(run::RunOptions) = run.camera.sensor_mm * VgtkCore.mm
 """The nominal focal length as a length quantity (`camera.f_mm` mm)."""
-_focal_length(opts::PipelineOptions) = opts.camera.f_mm * VgtkCore.mm
+_focal_length(run::RunOptions) = run.camera.f_mm * VgtkCore.mm
 """The printed page `(width, height)` as length quantities (`frontend.page_mm` mm)."""
-_page_size(opts::PipelineOptions) = (opts.frontend.page_mm[1] * VgtkCore.mm, opts.frontend.page_mm[2] * VgtkCore.mm)
+_page_size(run::RunOptions) = (run.frontend.page_mm[1] * VgtkCore.mm, run.frontend.page_mm[2] * VgtkCore.mm)
 """The printed edge `(δ, σ_print)` of the options (the print's: `TargetState.edge`)."""
-_edge_start(opts::PipelineOptions) = (e = opts.edge; (e.ink_spread_mm, e.print_sigma_mm))
+_edge_start(settings::CalibrationSettings) = (e = settings.edge; (e.ink_spread_mm, e.print_sigma_mm))
 """The front-end's tag (the labels of the output files)."""
-_frontend_tag(opts::PipelineOptions) = tag_of(FRONTEND_TAGS, opts.frontend.type)
+_frontend_tag(run::RunOptions) = tag_of(FRONTEND_TAGS, run.frontend.type)
 
 # ---- the reader ------------------------------------------------------------------------------------------------------------------
 # A TOML value → the field type, with the key in every message: Core's keyed `convert_field` (a table refused, a tuple's length
@@ -115,7 +117,7 @@ function boolean_switch_violations(config_dirs; data = ())
                 push!(out, "$path: does not parse ($(sprint(showerror, e)))")
                 continue
             end
-            for (p, v) in VgtkCore._toml_leaves(doc, "", Pair{String, Any}[])
+            for (p, v) in VgtkCore.toml_leaves(doc)
                 v isa Bool && !any(rx -> (m = match(rx, p); m !== nothing && m.match == p), data) && push!(out, "$path:$p = $v")
             end
         end
@@ -124,15 +126,18 @@ function boolean_switch_violations(config_dirs; data = ())
 end
 _option_from_toml(::Type{FrontendOptions}, ::Val{:type}, v, key) = FRONTEND_TAGS[convert_field(String, v, key)]
 _option_from_toml(::Type{VignettingOptions}, ::Val{:model}, v, key) = _vignetting_model(VIGNETTING_TAGS[convert_field(String, v, key)], key)
+_option_from_toml(::Type{VignettingOptions}, ::Val{:chart}, v, key) = read_switch(v, key, VrtkCore.RADIAL_CHART_TAGS)   # the chart value (its tag the stored string)
 # Core's registry names every vignetting field; a refinement fits the radial profile alone.
 _vignetting_model(::Type{M}, key) where {M <: RadialVignetting} = M
 _vignetting_model(::Type{M}, key) where {M} =
     throw(ArgumentError("`$key` = $(repr(tag_of(VIGNETTING_TAGS, M))): a refinement fits $(repr(tag_of(VIGNETTING_TAGS, RadialVignetting))) alone, the radial profile " *
                         "about the principal point (the tensor-product surface is no option of the pipeline since 2026-11-14)"))
 _option_from_toml(::Type{ComputeOptions}, ::Val{:backend}, v, key) = BACKEND_TAGS[convert_field(String, v, key)]
-# a penalty weight: a number β ≥ 0, or the string "gcv" (selected by generalized cross-validation)
+_option_from_toml(::Type{OptimizerTable}, ::Val{:type}, v, key) = OPTIMIZER_TAGS[convert_field(String, v, key)]
+_option_from_toml(::Type{SweepTable}, ::Val{:radiometry}, v, key) = RADIOMETRY_TAGS[convert_field(String, v, key)]
+# a penalty weight: a number β ≥ 0, or the string "gcv" (selected by Estimation's GeneralizedCrossValidation() at its defaults)
 function _penalty_weight_from_toml(v, key)
-    v isa AbstractString && (v == "gcv" ? (return :gcv) : throw(ArgumentError("`$key` = $(repr(v)) is not a weight β ≥ 0 or \"gcv\"")))
+    v isa AbstractString && (v == "gcv" ? (return VgtkEstimation.GeneralizedCrossValidation()) : throw(ArgumentError("`$key` = $(repr(v)) is not a weight β ≥ 0 or \"gcv\"")))
     return VgtkEstimation.check_penalty_weight(convert_field(Float64, v, key), "`$key`")
 end
 # `[<component>.smoothness]`: a table dispatched by its `type` (`SMOOTHNESS_TYPES`), its keys the type's — `order` and `weight` of a
@@ -168,8 +173,8 @@ end
 _option_from_toml(::Type{<:Union{GridOptions, VignettingOptions, FocusOptions}}, ::Val{:smoothness}, v, key) = _smoothness_from_toml(v, key)
 _option_from_toml(::Type{MaskOptions}, ::Val{:edge_detector}, v, key) = edge_detector_from_toml(v, key)
 "The `[<component>.smoothness]` table of a smoothness (the reader's inverse)."
-smoothness_table(s::PSplineSmoothness) = Dict{String, Any}("type" => "pspline", "order" => s.order, "weight" => s.weight === :gcv ? "gcv" : s.weight)
-smoothness_table(s::BendingSmoothness) = Dict{String, Any}("type" => "bending", "weight" => s.weight === :gcv ? "gcv" : s.weight)
+smoothness_table(s::PSplineSmoothness) = Dict{String, Any}("type" => "pspline", "order" => s.order, "weight" => weight_record(s.weight))
+smoothness_table(s::BendingSmoothness) = Dict{String, Any}("type" => "bending", "weight" => weight_record(s.weight))
 smoothness_table(::NoSmoothness) = Dict{String, Any}("type" => "none")
 _option_from_toml(::Type{GridOptions}, ::Val{:lattice}, v, key) = read_switch(v, key, LATTICE_TAGS)   # parsed once into its rule (dispatch)
 _option_from_toml(::Type{GridOptions}, ::Val{:node_count}, v, key) = convert_field(Int, v, key)
@@ -204,7 +209,10 @@ _field_toml(b::Bool) = switch_spelling(b)
 _field_toml(x) = VgtkCore.toml_value(x)
 toml_field(c::FrontendOptions, ::Val{:type}) = tag_of(FRONTEND_TAGS, c.type)
 toml_field(c::VignettingOptions, ::Val{:model}) = tag_of(VIGNETTING_TAGS, c.model)
+toml_field(c::VignettingOptions, ::Val{:chart}) = switch_spelling(c.chart, VrtkCore.RADIAL_CHART_TAGS)
 toml_field(c::ComputeOptions, ::Val{:backend}) = tag_of(BACKEND_TAGS, c.backend)
+toml_field(c::OptimizerTable, ::Val{:type}) = tag_of(OPTIMIZER_TAGS, c.type)
+toml_field(c::SweepTable, ::Val{:radiometry}) = tag_of(RADIOMETRY_TAGS, c.radiometry)
 toml_field(c::GridOptions, ::Val{:lattice}) = switch_spelling(c.lattice, LATTICE_TAGS)
 toml_field(c::GridOptions, ::Val{:start_perturbation}) = c.start_perturbation === nothing ? nothing : toml_table(c.start_perturbation)
 toml_field(c::Union{GridOptions, VignettingOptions, FocusOptions}, ::Val{:smoothness}) = smoothness_table(c.smoothness)
@@ -220,71 +228,68 @@ end
 _field(::Val{F}) where {F} = F
 
 # Whether the run chooses its grid smoothness's weight by GCV: a grid route (`start_is_grid`) with a smoothness of weight "gcv".
-_grid_gcv(opts::PipelineOptions) = smoothness_weight(opts.grid.smoothness) === :gcv && start_is_grid(opts)
+_grid_gcv(run::RunOptions, settings::CalibrationSettings) = smoothness_weight(settings.grid.smoothness) isa VgtkEstimation.GeneralizedCrossValidation && start_is_grid(run)
 # A component's smoothness: of a type it takes, a pspline of the difference order it implements, its weight ≥ 0 (or "gcv" where taken).
 function _check_smoothness(sm::AbstractSmoothness, key; types = (PSplineSmoothness, BendingSmoothness, NoSmoothness), order = nothing, gcv = true)
     any(T -> sm isa T, types) || throw(ArgumentError("`$key.type` = $(repr(String(smoothness_type(sm)))): the component takes $(join([repr(String(smoothness_type(T))) for T in types], ", "))"))
     sm isa NoSmoothness && return nothing
     order === nothing || sm.order == order || throw(ArgumentError("`$key.order` = $(sm.order): the component's penalty is its order-$order differences"))
     w = smoothness_weight(sm)
-    w === :gcv && !gcv && throw(ArgumentError("`$key.weight` = \"gcv\": the component's weight is a number β ≥ 0"))
+    w isa VgtkEstimation.GeneralizedCrossValidation && !gcv && throw(ArgumentError("`$key.weight` = \"gcv\": the component's weight is a number β ≥ 0"))
     VgtkEstimation.check_penalty_weight(w, "`$key.weight`")
     return nothing
 end
 # The checks a single field's type cannot state.
-function _check_options(opts::PipelineOptions)
-    isempty(opts.camera.lens_coverage) && throw(ArgumentError("`camera.lens_coverage` = \"\": state it — \"sensor\" (the lens lights the whole sensor) " *
-                                                              "or the path of the capture set's measured image region (rc/image_region/v1.0)"))
-    opts.camera.sensor_characterisation == NO_SENSOR_CHARACTERISATION &&
-        throw(ArgumentError("`camera.sensor_characterisation = \"none\"` is retired: a run that does not use a sensor record present " *
-                            "states `camera.sensor_model = \"off\"`; a run that names none leaves `camera.sensor_characterisation` empty"))
-    sensor_model_mode(opts.camera.sensor_model)                 # one of SENSOR_MODEL_TAGS
-    "grid" in opts.fixed && throw(ArgumentError("\"grid\" in `fixed` is renamed \"camera\" (the geometric camera's own parameters, a grid's or a parametric camera's)"))
-    "edge" in opts.fixed && throw(ArgumentError("\"edge\" in `fixed` is refused: the printed edge is never a parameter (its δ and σ_print are held at " *
+function _check_options(run::RunOptions, settings::CalibrationSettings)
+    isempty(run.camera.lens_coverage) && throw(ArgumentError("`camera.lens_coverage` = \"\": state it — \"sensor\" (the lens lights the whole sensor) " *
+                                                              "or the path of the capture set's measured image region (rc/image_region/v2.0)"))
+    run.camera.sensor_characterization == NO_SENSOR_CHARACTERIZATION &&
+        throw(ArgumentError("`camera.sensor_characterization = \"none\"` is retired: a run that does not use a sensor record present " *
+                            "states `camera.sensor_model = \"off\"`; a run that names none leaves `camera.sensor_characterization` empty"))
+    sensor_model_mode(run.camera.sensor_model)                 # one of SENSOR_MODEL_TAGS
+    "grid" in settings.fixed && throw(ArgumentError("\"grid\" in `fixed` is renamed \"camera\" (the geometric camera's own parameters, a grid's or a parametric camera's)"))
+    "edge" in settings.fixed && throw(ArgumentError("\"edge\" in `fixed` is refused: the printed edge is never a parameter (its δ and σ_print are held at " *
                                                 "`edge.ink_spread_mm` and `edge.print_sigma_mm`) — delete it"))
-    bad = setdiff(opts.fixed, FIXABLE_BLOCKS)
+    bad = setdiff(settings.fixed, FIXABLE_BLOCKS)
     isempty(bad) || throw(ArgumentError("`fixed` has unknown block(s) $(bad); allowed: $(collect(FIXABLE_BLOCKS))"))
-    _check_lattice(opts)
-    opts.grid.nodes in GRID_NODE_RULES || throw(ArgumentError("`grid.nodes` = :$(opts.grid.nodes) is not one of $(collect(GRID_NODE_RULES))"))
-    opts.vignetting.boundary_order in BOUNDARY_ORDERS ||
-        throw(ArgumentError("`vignetting.boundary_order` = $(opts.vignetting.boundary_order) is not one of $(collect(BOUNDARY_ORDERS))"))
-    opts.warping.inplane in INPLANE_KINDS || throw(ArgumentError("`warping.inplane` = $(repr(opts.warping.inplane)) is not one of $(collect(INPLANE_KINDS))"))
-    length(opts.warping.inplane_start) in (0, INPLANE_NC) && all(isfinite, opts.warping.inplane_start) ||
-        throw(ArgumentError("`warping.inplane_start` needs $INPLANE_NC finite values [a, u] (the log-stretch and the shear) or none, got $(opts.warping.inplane_start)"))
-    opts.vignetting.chart in VrtkCore.RADIAL_CHARTS || throw(ArgumentError("`vignetting.chart` = :$(opts.vignetting.chart) is not one of $(collect(VrtkCore.RADIAL_CHARTS))"))
+    _check_lattice(run, settings)
+    settings.grid.nodes in GRID_NODE_RULES || throw(ArgumentError("`grid.nodes` = :$(settings.grid.nodes) is not one of $(collect(GRID_NODE_RULES))"))
+    settings.vignetting.boundary_order in BOUNDARY_ORDERS ||
+        throw(ArgumentError("`vignetting.boundary_order` = $(settings.vignetting.boundary_order) is not one of $(collect(BOUNDARY_ORDERS))"))
+    settings.warping.inplane in INPLANE_KINDS || throw(ArgumentError("`warping.inplane` = $(repr(settings.warping.inplane)) is not one of $(collect(INPLANE_KINDS))"))
+    length(settings.warping.inplane_start) in (0, INPLANE_NC) && all(isfinite, settings.warping.inplane_start) ||
+        throw(ArgumentError("`warping.inplane_start` needs $INPLANE_NC finite values [a, u] (the log-stretch and the shear) or none, got $(settings.warping.inplane_start)"))
     # the components' smoothness: the grid any type; the vignetting profile a pspline of its Δ³ (the closed-form solve's operator,
     # `vignetting_smoothness`) or none; the focus surface a bending of a number (no GCV) or none
-    _check_smoothness(opts.grid.smoothness, "grid.smoothness")
-    _check_smoothness(opts.vignetting.smoothness, "vignetting.smoothness"; types = (PSplineSmoothness, NoSmoothness), order = 3)
-    _check_smoothness(opts.focus.smoothness, "focus.smoothness"; types = (BendingSmoothness, NoSmoothness), gcv = false)
+    _check_smoothness(settings.grid.smoothness, "grid.smoothness")
+    _check_smoothness(settings.vignetting.smoothness, "vignetting.smoothness"; types = (PSplineSmoothness, NoSmoothness), order = 3)
+    _check_smoothness(settings.focus.smoothness, "focus.smoothness"; types = (BendingSmoothness, NoSmoothness), gcv = false)
     # the grid smoothness's weight by GCV linearizes the grid's patches: with the camera held ("camera" in fixed) it has no column to
     # choose for (a grid route only: the parametric route runs no GCV, `start_is_grid`)
-    _grid_gcv(opts) && "camera" in opts.fixed &&
+    _grid_gcv(run, settings) && "camera" in settings.fixed &&
         throw(ArgumentError("`grid.smoothness.weight = \"gcv\"` with \"camera\" in `fixed`: the grid is held, so GCV has no grid column to " *
                             "weigh; state a number for `grid.smoothness.weight` (or free the grid)"))
-    opts.sweep.joint && smoothing(opts.vignetting.smoothness) &&
-        throw(ArgumentError("`vignetting.smoothness` = $(smoothness_line(opts.vignetting.smoothness)) with `sweep.joint`: the joint solve has no smoothness penalty"))
-    0 < opts.focus.lens_coverage_scale <= 1 || throw(ArgumentError("`focus.lens_coverage_scale` = $(opts.focus.lens_coverage_scale) is not in (0, 1]: the scale of the lens coverage the focus nodes keep inside"))
-    opts.masks.samples_per_view >= 1 || throw(ArgumentError("`masks.samples_per_view` = $(opts.masks.samples_per_view): at least one sample per view"))
-    let m = opts.masks; check_draw(m.samples_per_view, m.gradient_bias, m.edge_fraction, m.addon_samples, m.addon_gradient_bias); end   # the draw's settings together (masks.jl)
-    0 <= opts.focus.support_min < 1 || throw(ArgumentError("`focus.support_min` = $(opts.focus.support_min) is not a share of the mean data weight in [0, 1)"))
-    opts.io.channel == "RGB" || opts.io.channel in CHANNEL_NAMES ||
-        throw(ArgumentError("`io.channel` = $(repr(opts.io.channel)) is not one of RGB, $(join(CHANNEL_NAMES, ", "))"))
-    sp = opts.grid.start_perturbation
+    0 < settings.focus.lens_coverage_scale <= 1 || throw(ArgumentError("`focus.lens_coverage_scale` = $(settings.focus.lens_coverage_scale) is not in (0, 1]: the scale of the lens coverage the focus nodes keep inside"))
+    settings.masks.samples_per_view >= 1 || throw(ArgumentError("`masks.samples_per_view` = $(settings.masks.samples_per_view): at least one sample per view"))
+    let m = settings.masks; check_draw(m.samples_per_view, m.gradient_bias, m.edge_fraction, m.addon_samples, m.addon_gradient_bias); end   # the draw's settings together (masks.jl)
+    0 <= settings.focus.support_min < 1 || throw(ArgumentError("`focus.support_min` = $(settings.focus.support_min) is not a share of the mean data weight in [0, 1)"))
+    run.io.channel == "RGB" || run.io.channel in CHANNEL_NAMES ||
+        throw(ArgumentError("`io.channel` = $(repr(run.io.channel)) is not one of RGB, $(join(CHANNEL_NAMES, ", "))"))
+    sp = settings.grid.start_perturbation
     sp === nothing || (isfinite(sp.sigma_px) && sp.sigma_px >= 0) ||
         throw(ArgumentError("`grid.start_perturbation.sigma_px` = $(sp.sigma_px) is not a finite σ ≥ 0"))
-    return opts
+    return run, settings
 end
 
 # The lattice's mode against the start (owner ruling 2026-11-15): "node_count" states its count and is a parametric start's — a Schöps
-# start is his own lattice ("derived"); a SplineLens / parametric source the mode does not fit is refused at its start (`start_grid`).
-function _check_lattice(opts::PipelineOptions)
-    g = opts.grid
+# start is his own lattice ("derived"); a SplineLens / parametric source the mode does not fit is refused at its start (`GridStart`).
+function _check_lattice(run::RunOptions, settings::CalibrationSettings)
+    g = settings.grid
     g.node_count === nothing || check_node_count(g.node_count)
-    (start_is_grid(opts) && g.lattice isa NodeCountLattice) || return nothing
+    (start_is_grid(run) && g.lattice isa NodeCountLattice) || return nothing
     g.node_count === nothing && throw(ArgumentError("`grid.lattice = \"node_count\"` needs `grid.node_count`: the nodes the image region supports " *
                                                     "(e.g. 7875 = 105 · 75, the lattice of record's nodes)"))
-    _frontend_tag(opts) == "schoeps" && (r = lattice_refusal(g.lattice, Val(:spline)); r === nothing || throw(ArgumentError(r * " (frontend.type = \"schoeps\")")))
+    _frontend_tag(run) == "schoeps" && (r = lattice_refusal(g.lattice, Val(:spline)); r === nothing || throw(ArgumentError(r * " (frontend.type = \"schoeps\")")))
     return nothing
 end
 
@@ -292,37 +297,37 @@ end
 """
     INAPPLICABLE_KEYS
 
-The keys a run's other options make unusable: `(table, key) => why`, `key === nothing` for every key of the table, `why(opts)` the
+The keys a run's other options make unusable: `(table, key) => why`, `key === nothing` for every key of the table, `why(run, settings)` the
 reason the key cannot act (a string) or `nothing` where it applies. The reader refuses a key a config STATES where its reason holds
 (`pipeline_options`: the key and the reason named), and the writer (`config_dict`) leaves such a key out, so a run's record reads back.
 """
 const INAPPLICABLE_KEYS = (
-    ("grid", nothing) => o -> start_is_grid(o) ? nothing :
+    ("grid", nothing) => (run, _) -> start_is_grid(run) ? nothing :
         "a parametric record start (`io.init = \"lens:…\"`) is refined per view in its own parameters: it has no lattice",
-    ("grid", "node_count") => o -> (o.grid.lattice isa DerivedLattice && _frontend_tag(o) == "schoeps") ?
+    ("grid", "node_count") => (run, settings) -> (settings.grid.lattice isa DerivedLattice && _frontend_tag(run) == "schoeps") ?
         "a Schöps start (`frontend.type = \"schoeps\"`, `grid.lattice = \"derived\"`) is his own lattice extended over the lens coverage, " *
-        "never subdivided (m = 1, `schoeps_start`): no node count acts on it" : nothing,
-    ("focus", "smoothness") => o -> "focus" in o.fixed ? "the focus surface is held (\"focus\" in `fixed`): no smoothness acts on it" : nothing,
+        "never subdivided (m = 1, the Schöps start): no node count acts on it" : nothing,
+    ("focus", "smoothness") => (_, settings) -> "focus" in settings.fixed ? "the focus surface is held (\"focus\" in `fixed`): no smoothness acts on it" : nothing,
 )
-"""Why the option `table.key` cannot act in a run of `opts` (`INAPPLICABLE_KEYS`), or `nothing` where it applies."""
-function inapplicable_reason(opts::PipelineOptions, table::AbstractString, key::AbstractString)
+"""Why the option `table.key` cannot act in a run of `run` and `settings` (`INAPPLICABLE_KEYS`), or `nothing` where it applies."""
+function inapplicable_reason(run::RunOptions, settings::CalibrationSettings, table::AbstractString, key::AbstractString)
     for ((t, k), why) in INAPPLICABLE_KEYS
         t == table && (k === nothing || k == key) || continue
-        r = why(opts)
+        r = why(run, settings)
         r === nothing || return r
     end
     return nothing
 end
 # a key the document `d` states that the run's options make unusable: refused, naming the key and the reason
-function _refuse_inapplicable(d::AbstractDict, opts::PipelineOptions)
+function _refuse_inapplicable(d::AbstractDict, run::RunOptions, settings::CalibrationSettings)
     for (t, tb) in d
         tb isa AbstractDict || continue
         for k in sort(collect(String, keys(tb)))
-            r = inapplicable_reason(opts, t, k)
+            r = inapplicable_reason(run, settings, t, k)
             r === nothing || throw(ArgumentError("`$t.$k` cannot be used: $r — delete it (a value the run cannot use is an error, never ignored)"))
         end
     end
-    return opts
+    return run, settings
 end
 
 # `key.path=value` overrides into a copy of the parsed document: the value is read as a TOML value (`2`, `1e-10`, `true`, `"x"`,
@@ -354,47 +359,117 @@ function _with_overrides(d::AbstractDict, set)
 end
 
 """
-    pipeline_options(path::AbstractString; set = ()) -> PipelineOptions
-    pipeline_options(table::AbstractDict; set = ()) -> PipelineOptions
+    pipeline_options(path::AbstractString; set = ()) -> (run, settings)
+    pipeline_options(table::AbstractDict; set = ()) -> (run, settings)
 
-The options of a refinement from a TOML file (or its parsed table). Every table and key is optional and takes its struct default when
+The options of a run from a TOML file (or its parsed table): `run` its [`RunOptions`](@ref) (the data and the input/output) and
+`settings` its [`CalibrationSettings`](@ref) (the calibration's), each table of the file in one of them. Every table and key is optional and takes its struct default when
 absent; an unknown table or key, a value of the wrong type or length, an unknown or retired tag and an unknown `fixed` block are
 refused with an `ArgumentError` that names them. `set` holds `key.path=value` overrides applied before reading (the `--set` of
-bin/refine.jl): `pipeline_options("run.toml"; set = ["lm.max_iter=2", "io.out=/tmp/x"])`.
+bin/refine.jl): `pipeline_options("run.toml"; set = ["levenberg_marquardt.stops.max_iter=2", "io.out=/tmp/x"])` (of a version-4
+config). The algorithm's tables (`[optimizer]`, `[levenberg_marquardt.stops]`, `[sweep]`) are checked here and read by [`read_calibration`](@ref).
 """
-function pipeline_options(path::AbstractString; set = ())
+pipeline_options(path::AbstractString; set = ()) = _read_config_file(pipeline_options, path, set)
+# a reader of a parsed config, `read(dict; set)`, of the file `path`: its refusals name the file and the overrides
+function _read_config_file(read, path::AbstractString, set)
     try
-        return pipeline_options(TOML.parsefile(path); set)
+        return read(TOML.parsefile(path); set)
     catch err
         err isa ArgumentError || rethrow()
         throw(ArgumentError("$path$(isempty(set) ? "" : " (with the overrides $(collect(set)))"): $(err.msg)"))
     end
 end
 function pipeline_options(d::AbstractDict; set = ())
+    d = _current_config(d, set)
+    for T in _ALGORITHM_TABLES                         # the algorithm's tables, checked here, read by read_calibration
+        _read_table(T, _pop_table!(d, _table_name(T)), _table_name(T))
+    end
+    allowed = reduce(vcat, allowed_keys(H) for H in _OPTION_HALVES)
+    unknown = setdiff(collect(String, keys(d)), allowed)
+    isempty(unknown) || throw(ArgumentError("unknown table(s) $(sort(unknown)); allowed tables: $(sort(allowed))"))
+    run, settings = (H(; (f => (f === :fixed ? _read_fixed(get(d, "fixed", toml_default(_RC_DEFAULTS, "", "fixed"))) :
+                                haskey(d, String(f)) ? _read_table(fieldtype(H, f), d[String(f)], String(f)) : fieldtype(H, f)())
+                           for f in fieldnames(H))...) for H in _OPTION_HALVES)
+    return _refuse_inapplicable(d, _check_options(run, settings)...)
+end
+
+# A config at the current version: the `set` overrides applied, the retired keys refused (by their own version's names), then
+# migrated (RC_CONFIG_VERSIONS: a version-1 `[lm]` is the `[optimizer]` table) and its version key dropped.
+function _current_config(d::AbstractDict, set)
     d = _with_overrides(d, set)
     for ((table, key), migration) in RETIRED_KEYS
         t = get(d, table, nothing)
         t isa AbstractDict && haskey(t, key) && throw(ArgumentError("`$table.$key` is retired: $migration"))
     end
-    unknown = setdiff(collect(String, keys(d)), allowed_keys(PipelineOptions))
-    isempty(unknown) || throw(ArgumentError("unknown table(s) $(sort(unknown)); allowed tables: $(sort(allowed_keys(PipelineOptions)))"))
-    kw = [f => (f === :fixed ? _read_fixed(get(d, "fixed", toml_default(_RC_DEFAULTS, "", "fixed"))) :
-                haskey(d, String(f)) ? _read_table(fieldtype(PipelineOptions, f), d[String(f)], String(f)) : fieldtype(PipelineOptions, f)())
-          for f in fieldnames(PipelineOptions)]
-    return _refuse_inapplicable(d, _check_options(PipelineOptions(; kw...)))
+    d = VgtkCore.migrate_config(d, RC_CONFIG_VERSIONS)
+    delete!(d, VgtkCore.CONFIG_VERSION_KEY)
+    return d
+end
+
+"""The tables of a run's TOML that configure its algorithm (a [`RadiometricCalibration`](@ref)'s optimizer, its solve's stops and
+its sweeps), read by [`read_calibration`](@ref) and checked, not read, by [`pipeline_options`](@ref)."""
+const _ALGORITHM_TABLES = (OptimizerTable, LevenbergMarquardtStopsTable, SweepTable)
+
+# The table at the dotted path `path` of the migrated config `d` (an empty one when absent), removed from `d` with the parent tables
+# it empties; a parent's other key is refused (`[levenberg_marquardt]` holds its `stops` alone).
+function _pop_table!(d::AbstractDict, path::AbstractString)
+    segs = String.(split(path, '.'))
+    parents = Any[d]
+    for s in segs[1:(end - 1)]
+        t = get(last(parents), s, nothing)
+        t === nothing && return Dict{String, Any}()
+        t isa AbstractDict || throw(ArgumentError("[$(join(segs[1:length(parents)], '.'))] is a table (it holds [$path])"))
+        push!(parents, t)
+    end
+    t = pop!(last(parents), segs[end], Dict{String, Any}())
+    for k in (length(segs) - 1):-1:1
+        p = parents[k + 1]
+        isempty(p) || throw(ArgumentError("[$(join(segs[1:k], '.'))]: unknown key(s) $(sort(collect(String, keys(p)))) (it holds [$path] alone)"))
+        delete!(parents[k], segs[k])
+    end
+    return t
 end
 
 """
-    config_dict(opts::PipelineOptions) -> Dict{String, Any}
+    config_key(table, key) -> String
+
+The dotted key `key` of the current configuration ([`RC_CONFIG_VERSIONS`](@ref)) as the configuration `table`'s version names it
+(its `config_version`, 1 when absent): the converter's moves of a table or a key into another table undone from the current version
+back to the table's, so `config_key(table, "levenberg_marquardt.stops.max_iter")` is `"optimizer.max_iter"` in a version-3 table and
+`"lm.max_iter"` in a version-1 one. THE one map of a current key into a table as it is
+written, read where a key is looked up in a stored table without reading it as options (`split_refine_only`; a driver's output keys);
+a table read as options is migrated whole (`migrate_config`).
+"""
+function config_key(table::AbstractDict, key::AbstractString)
+    # the moves into another table only (a table's rename, `lm` → `optimizer`; a key's, `optimizer.ftol` →
+    # `levenberg_marquardt.stops.ftol`): a key renamed inside its table (`camera.sensor_characterization`) was already spelled so by
+    # version-1 files written after the rename, so its current name is the one a stored table states
+    ver = get(table, VgtkCore.CONFIG_VERSION_KEY, 1)
+    cur = VgtkCore.current_config_version(RC_CONFIG_VERSIONS)
+    ver isa Integer && 1 <= ver <= cur ||
+        throw(ArgumentError("config_key: `$(VgtkCore.CONFIG_VERSION_KEY)` = $(repr(ver)) is not a version of RadiometricCamera's configuration (1–$cur)"))
+    k = String(key)
+    for v in (cur - 1):-1:ver, (old, new) in reverse(RC_CONFIG_VERSIONS.migrations[v].renames)
+        first(split(old, '.')) == first(split(new, '.')) && continue
+        (k == new || startswith(k, new * ".")) && (k = old * k[(ncodeunits(new) + 1):end])
+    end
+    return k
+end
+
+"""
+    config_dict(run::RunOptions, settings::CalibrationSettings) -> Dict{String, Any}
+    config_dict(run::RunOptions, settings::CalibrationSettings, algorithm::RadiometricCalibration, stops) -> Dict{String, Any}   (calibration/calibrate.jl)
 
 The options as a TOML document, one table per field (tags as their tag strings): what a run writes as its record. An absent
 optional table (`grid.start_perturbation = nothing`) is not written, nor a key the run cannot use (`INAPPLICABLE_KEYS`).
-`pipeline_options(config_dict(opts)) == opts` for options a config can state.
+`pipeline_options(config_dict(run, settings)) == (run, settings)` for options a config can state.
 """
-config_dict(opts::PipelineOptions) =
-    Dict{String, Any}(String(f) => (f === :fixed ? copy(opts.fixed) :
-                                    filter(kv -> kv[2] !== nothing && inapplicable_reason(opts, String(f), kv[1]) === nothing, toml_table(getfield(opts, f))))
-                      for f in fieldnames(PipelineOptions))
+config_dict(run::RunOptions, settings::CalibrationSettings) =
+    Dict{String, Any}(VgtkCore.CONFIG_VERSION_KEY => VgtkCore.current_config_version(RC_CONFIG_VERSIONS),
+                      (String(f) => (f === :fixed ? copy(x.fixed) :
+                                     filter(kv -> kv[2] !== nothing && inapplicable_reason(run, settings, String(f), kv[1]) === nothing, toml_table(getfield(x, f))))
+                       for x in (run, settings) for f in fieldnames(typeof(x)))...)
+
 """The top-level `fixed` of a config: a list of block names (strings)."""
 _read_fixed(v) = v isa AbstractVector && all(x -> x isa AbstractString, v) ? String.(v) :
                  throw(ArgumentError("`fixed` is a list of block names ($(collect(FIXABLE_BLOCKS))), got $(repr(v))"))
@@ -403,16 +478,19 @@ _read_fixed(v) = v isa AbstractVector && all(x -> x isa AbstractString, v) ? Str
 const PIPELINE_CONFIG_FILE = "pipeline_config.toml"
 
 """
-    write_pipeline_config(dir, opts; header = "") -> path
+    write_pipeline_config(dir, run, settings; header = "") -> path
+    write_pipeline_config(dir, run, settings, algorithm, stops; header = "") -> path
 
-The options `opts` of a run as `dir/pipeline_config.toml` (`config_dict`, with `header` as its comment), its `io.out` written as an
+The options `run` and `settings` of a run (or its whole calibration, the algorithm's `[optimizer]`, `[levenberg_marquardt.stops]` and
+`[sweep]` tables with them) as `dir/pipeline_config.toml` (`config_dict`, with `header` as its comment), its `io.out` written as an
 ABSOLUTE path (resolved against the writer's working directory, the one the run resolved it against): what bin/refine.jl and
 experiments/scripts/material_grid.jl write, so a record's regeneration hint can tell its own writer's options from another run's in a shared
 directory.
 """
-function write_pipeline_config(dir::AbstractString, opts::PipelineOptions; header::AbstractString = "")
-    d = config_dict(opts)
-    isempty(opts.io.out) || (d["io"]["out"] = abspath(opts.io.out))
+write_pipeline_config(dir::AbstractString, run::RunOptions, settings::CalibrationSettings; header::AbstractString = "") =
+    _write_pipeline_config(dir, config_dict(run, settings), run; header)
+function _write_pipeline_config(dir, d, run::RunOptions; header)
+    isempty(run.io.out) || (d["io"]["out"] = abspath(run.io.out))
     path = joinpath(dir, PIPELINE_CONFIG_FILE)
     VgtkCore.write_toml(path, d; header)
     return path

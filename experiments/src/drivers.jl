@@ -198,15 +198,16 @@ function check_input_table(t, where::AbstractString; stage::Bool = true)
 end
 
 """
-    load_driver_config(path, name; tables, case_keys = ()) -> Dict
+    load_driver_config(path, name; tables, case_keys = (), versions = nothing) -> Dict
 
-Read the config of record of driver `name` at `path`: the top-level tables must be among `tables` (each driver lists its own; an
+Read the config of record of driver `name` at `path` — through the driver's versioned converter `versions` when it has one (a
+Core `ConfigVersions`: the file migrated from its `config_version` to the current one, `migrate_config`): the top-level tables must be among `tables` (each driver lists its own; an
 unknown one is an `ArgumentError` naming it), `[experiment] name` must be `name` and the file `<name>.toml` or `<name>_<variant>.toml`
 (another config of record of the same driver), every `[inputs.<id>]` is
 checked ([`INPUT_KEYS`](@ref), a known tier and stage, a relative path inside data_root()), and every `[cases.<name>]` takes only
 `case_keys`, its `pipeline` table read through `pipeline_options` (refused keys name the case).
 """
-function load_driver_config(path::AbstractString, name::AbstractString; tables, case_keys = ())
+function load_driver_config(path::AbstractString, name::AbstractString; tables, case_keys = (), versions = nothing)
     isfile(path) || throw(ArgumentError("config not found: $path"))
     ex = excluded_sets()
     for (set, e) in ex                                                    # an excluded set's own config: refused by name
@@ -214,6 +215,10 @@ function load_driver_config(path::AbstractString, name::AbstractString; tables, 
             throw(ArgumentError("$path is the config of the excluded set $set (configs/excluded.toml): $(e["reason"])"))
     end
     cfg = skip_excluded(expand_overrides(inherit_kinds!(TOML.parsefile(path), path), path), ex)
+    if versions !== nothing                                                # the driver's converter: the current version's tables
+        cfg = VgtkCore.migrate_config(cfg, versions; source = path)
+        delete!(cfg, VgtkCore.CONFIG_VERSION_KEY)
+    end
     VgtkCore.check_keys(cfg, (tables..., "_locations"), path)             # `_locations`: where a group's variants lie (`variant_location`)
     for t in ("experiment", "inputs")
         haskey(cfg, t) && cfg[t] isa AbstractDict || throw(ArgumentError("$path: no [$t] table"))
@@ -231,7 +236,8 @@ function load_driver_config(path::AbstractString, name::AbstractString; tables, 
         t isa AbstractDict || throw(ArgumentError("$where must be a table"))
         VgtkCore.check_keys(t, case_keys, where)
         haskey(t, "pipeline") || continue
-        for k in RadiometricCamera.PIPELINE_OUTPUT_KEYS                  # io.out, io.save_init, lm.log: the driver's (the run's keyed directory)
+        for k in RadiometricCamera.PIPELINE_OUTPUT_KEYS                  # io.out, the optimizer's log: the driver's (the run's keyed directory)
+            k = RadiometricCamera.config_key(t["pipeline"], k)           # as the table's version names it (version 1: lm.log)
             tb, f = split(k, '.')
             isempty(get(get(t["pipeline"], tb, Dict()), f, "")) || throw(ArgumentError("$where: $k is the driver's (the run's keyed directory)"))
         end
@@ -425,7 +431,7 @@ IS the case — its name, its table, so its run key: the run of record is reused
 `<case>__<table.key>=<value>[…]` (`<table.key>=unset` for a deleted key), in key order.
 """
 function override_variant(case::AbstractString, t::AbstractDict, v; unset = ())
-    resolved = RadiometricCamera.config_dict(pipeline_options(t["pipeline"]))
+    resolved = _resolved_as_written(t["pipeline"])
     stated = [k for k in unset if _override_stated(t["pipeline"], k)]
     all(kx -> _override_value(resolved, kx[1]) == kx[2], v) && isempty(stated) && return (String(case), t)
     t2 = deepcopy(t)
@@ -433,6 +439,29 @@ function override_variant(case::AbstractString, t::AbstractDict, v; unset = ())
     foreach(k -> _unset_override!(t2["pipeline"], k), stated)
     parts = sort([[(String(k), "$k=$(_override_label(x))") for (k, x) in v]; [(String(k), "$k=unset") for k in stated]]; by = first)
     return (String(case) * "__" * join(last.(parts), "__"), t2)
+end
+# the [pipeline] table `pipe` resolved (configs/default.toml ← `pipe`: its options, its optimizer and stops, `read_calibration`), each
+# key at the place `pipe`'s configuration version names it (`config_key`, key by key: a version-1 `lm.max_iter` is the current
+# `levenberg_marquardt.stops.max_iter`): an override's key is a key of the table it is set in
+function _resolved_as_written(pipe::AbstractDict)
+    d = RadiometricCamera.config_dict(RadiometricCamera.read_calibration(pipe)...)
+    delete!(d, VgtkCore.CONFIG_VERSION_KEY)
+    out = Dict{String, Any}()
+    function put!(x, path)
+        if x isa AbstractDict && !isempty(x)                      # a table: its keys (an inline table's are kept in their table)
+            foreach(((k, v),) -> put!(v, [path; String(k)]), x)
+        else
+            p = split(RadiometricCamera.config_key(pipe, join(path, '.')), '.')
+            t = out
+            for q in p[1:(end - 1)]
+                t = get!(t, String(q), Dict{String, Any}())
+            end
+            t[String(p[end])] = x
+        end
+        return nothing
+    end
+    foreach(((k, v),) -> put!(v, [String(k)]), d)
+    return out
 end
 # whether the [pipeline] table `pipe` states the key `k` (`table.key` or a top-level key); the key deleted (its table dropped when emptied)
 _override_stated(pipe, k) = (p = split(k, '.'; limit = 2); length(p) == 1 ? haskey(pipe, k) : haskey(get(pipe, p[1], Dict()), p[2]))
@@ -803,17 +832,17 @@ linearisation; the greens of Core's `photosite_colors`, 1 and 3)."""
 green_quantile(m::VgtkCore.RawMosaic) = (c = VgtkCore.photosite_colors(m); quantile(VgtkCore.linearview(m)[(c .== 1) .| (c .== 3)], 0.9999))
 
 """
-    raw_sensor_models(files, characterisation; what) -> Vector{SensorModel}
+    raw_sensor_models(files, characterization; what) -> Vector{SensorModel}
 
-Each RAW photograph's sensor model, resolved by its EXIF from the sensor characterisation `characterisation` (a record's path)
+Each RAW photograph's sensor model, resolved by its EXIF from the sensor characterisation `characterization` (a record's path)
 through RadiometricCamera's ONE entry point (`photo_set` under the observation model of RAW photosites under that record,
 `observation_model`: the resolution, and the refusals, of the calibration and of every prediction). The geometry image
 (`raw_green`) is read under it — the chrome detect's and the front ends' decode alike. Precision over recall: a frame the
 characterisation gives no noise law (another body, an unmatched ISO) is refused by name (`what`), never read at a guessed level.
 """
-function raw_sensor_models(files::AbstractVector{<:AbstractString}, characterisation::AbstractString; what::AbstractString)
-    om = RadiometricCamera.observation_model(files, characterisation)
-    models = RadiometricCamera.photo_set(om, files; characterisation).models
+function raw_sensor_models(files::AbstractVector{<:AbstractString}, characterization::AbstractString; what::AbstractString)
+    om = RadiometricCamera.observation_model(files, characterization)
+    models = RadiometricCamera.photo_set(om, files; characterization).models
     bad = [basename(f) for (f, m) in zip(files, models) if !(m.noise isa VgtkCore.PoissonGaussian)]
     isempty(bad) || throw(ArgumentError("$what: the sensor characterisation gives no noise law (gain) for $(length(bad)) photographs: $(join(bad, ", "))"))
     return models
@@ -830,7 +859,7 @@ raw_exif(md, f::AbstractString, root::AbstractString) =
                       "fnumber" => md.fnumber, "focal_mm" => md.focal_mm, "iso" => md.iso, "model" => md.model, "raw" => relpath(f, root))
 
 """
-    decode_raw(src, root, set; gain, mode, srgb, characterisation = nothing) -> String
+    decode_raw(src, root, set; gain, mode, srgb, characterization = nothing) -> String
 
 The raw photographs in `src` decoded in Julia by VisualGeometryToolkitFeatures' `load_raw` (LibRaw_jll), every mode of `RAW_MODES`:
 `root/<set>_linear/*.png` (16-bit linear, camera raw colour, white
@@ -846,9 +875,9 @@ positions): decoded under the file's black, no sensor model — exempt from the 
 calibrated camera is calibrated on or predicts goes through RadiometricCamera's `photo_set`).
 """
 function decode_raw(src::AbstractString, root::AbstractString, set::AbstractString; gain, mode::AbstractString, srgb::Bool,
-                    characterisation::Union{Nothing, AbstractString} = nothing)
+                    characterization::Union{Nothing, AbstractString} = nothing)
     check_raw_mode(mode, srgb, "decode_raw ($set)")
-    (mode == "raw_green") == (characterisation !== nothing) ||
+    (mode == "raw_green") == (characterization !== nothing) ||
         throw(ArgumentError("decode_raw ($set): $(mode == "raw_green" ? "mode \"raw_green\" reads each frame under its sensor model: name the characterisation" : "mode $(repr(mode)) reads no sensor characterisation")"))
     assert_not_input(root)
     files = raw_files(src)
@@ -861,7 +890,7 @@ function decode_raw(src::AbstractString, root::AbstractString, set::AbstractStri
     end
     g = gain == "auto" ? 0.9 / max(maximum(green_quantile, mosaics), 1e-6) : Float64(gain)
     gain == "auto" && println("auto gain $(round(g; digits = 3))")
-    models = mode == "raw_green" ? raw_sensor_models(files, characterisation; what = "decode_raw ($set)") : nothing
+    models = mode == "raw_green" ? raw_sensor_models(files, characterization; what = "decode_raw ($set)") : nothing
     device = mode == "raw_green" ? RadiometricCamera.rc_backend("gpu"; inline = false) : nothing   # GPU first (a loud fallback)
     dirs = (linear = joinpath(root, "$(set)_linear"), srgb = srgb ? joinpath(root, "$(set)_srgb") : nothing)
     foreach(d -> d === nothing || mkpath(d), dirs)
@@ -1063,12 +1092,12 @@ function start_settings(t::AbstractDict)
 end
 
 """
-    refine_settings(t) -> Dict
+    refinement_settings(t) -> Dict
 
 The settings of the case table `t` only its refinement reads: its [pipeline] table's `REFINE_ONLY_KEYS` (`split_refine_only`;
 everything else keys its start, which the refinement reads by key).
 """
-refine_settings(t::AbstractDict) = Dict{String, Any}("pipeline" => last(RadiometricCamera.split_refine_only(get(t, "pipeline", Dict{String, Any}()))))
+refinement_settings(t::AbstractDict) = Dict{String, Any}("pipeline" => last(RadiometricCamera.split_refine_only(get(t, "pipeline", Dict{String, Any}()))))
 
 """
     prepare_product(cfg, set) -> Product
@@ -1154,7 +1183,7 @@ function start_product(cfg::AbstractDict, name::AbstractString)
 end
 
 """
-    refine_product(cfg, case) -> Product
+    refinement_product(cfg, case) -> Product
 
 The refinement of `[cases.<case>]`: keyed by its refine-only settings (`refine_settings`) and the key of the start record it refines
 from — a refine-only change re-keys the refinement alone and loads its start. That record is the material grid's of a config that
@@ -1162,7 +1191,7 @@ states a `[material_grid]` (`material_grid_product`, src/material_grid.jl: keyed
 the case's start step (`start_product`, which holds every other setting, its inputs and its views). Its output: the refinement's
 parameters.json.
 """
-function refine_product(cfg::AbstractDict, case::AbstractString)
+function refinement_product(cfg::AbstractDict, case::AbstractString)
     t = cfg["cases"][case]
     up = haskey(cfg, "material_grid") ? Dict{String, Any}("material_grid" => material_grid_product(cfg, case).key) :
                                         Dict{String, Any}("start" => start_product(cfg, case).key)
@@ -1171,15 +1200,15 @@ function refine_product(cfg::AbstractDict, case::AbstractString)
 end
 
 """
-    case_characterisation(cfg, case) -> Union{Nothing, String}
+    case_characterization(cfg, case) -> Union{Nothing, String}
 
 The location of the sensor characterisation the refinement case `[cases.<case>]` read its photographs under — its `[pipeline.camera]
-sensor_characterisation`, the one input of `cfg` at that path, read through [`config_input`](@ref) (its sha256 checked) — or `nothing`
+sensor_characterization`, the one input of `cfg` at that path, read through [`config_input`](@ref) (its sha256 checked) — or `nothing`
 when it names none (empty: decoded images, or RAW photographs read without a record). What a consumer of the case's camera hands RadiometricCamera's `photo_set` as the
-`characterisation` (a location only: the camera's record states which file it must be).
+`characterization` (a location only: the camera's record states which file it must be).
 """
-function case_characterisation(cfg::AbstractDict, case::AbstractString)
-    spec = get(get(get(cfg["cases"][case], "pipeline", Dict{String, Any}()), "camera", Dict{String, Any}()), "sensor_characterisation", "")
+function case_characterization(cfg::AbstractDict, case::AbstractString)
+    spec = get(get(get(cfg["cases"][case], "pipeline", Dict{String, Any}()), "camera", Dict{String, Any}()), "sensor_characterization", "")
     isempty(spec) && return nothing
     ids = sort([id for (id, t) in cfg["inputs"] if t["path"] == spec])
     length(ids) == 1 || throw(ArgumentError("case $case: its sensor characterisation $spec is $(isempty(ids) ? "no input" : "the path of $(length(ids)) inputs ($(join(ids, ", ")))") of the config: one input states it"))
@@ -1394,7 +1423,7 @@ reads, produced on demand (`produce_upstream`): its driver on that case through 
 material_grid, refine]), a GPU's when its [pipeline] runs on one (`runs_on_gpu`).
 """
 function refinement_upstream(rc::AbstractDict, rc_path::AbstractString, case::AbstractString, stage::AbstractString, what::AbstractString)
-    p = stage == "start" ? start_product(rc, case) : stage == "refine" ? refine_product(rc, case) :
+    p = stage == "start" ? start_product(rc, case) : stage == "refine" ? refinement_product(rc, case) :
         throw(ArgumentError("refinement_upstream: stage start or refine, got $(repr(stage))"))
     return produce_upstream(p, what; driver_run(REFINEMENT_DRIVER, rc_path, stage == "start" ? "prepare,start" : "prepare,start,material_grid,refine"; case)...,
                             gpu = runs_on_gpu(rc["cases"][case]))
@@ -1410,7 +1439,7 @@ with neither, ONE bin/refine.jl run (`--start-out=<the start product>`) writes t
 (`start_product`, the same key) and refines from it in the same process — one Julia child, the photographs read once.
 """
 function run_refine(cfg::AbstractDict, case::AbstractString; driver::AbstractString, config_path::AbstractString)
-    s = refine_product(cfg, case); st = start_product(cfg, case)
+    s = refinement_product(cfg, case); st = start_product(cfg, case)
     R = product_records(driver, config_path); source = relpath(config_path, projectdir())
     produce(s; R...) do dir
         require_prepared(cfg, cfg["cases"][case], "case $case"; driver, config_path)
@@ -1445,7 +1474,7 @@ lists it, or none is given) and the case's refinement is to be produced (not pro
 nothing for the case; two children only when the start is produced and the refinement is not.
 """
 start_with_refine(cfg::AbstractDict, case::AbstractString; argv = ARGS) =
-    stage_runs("refine"; argv) && ("--force" in argv || !produced(refine_product(cfg, case)))
+    stage_runs("refine"; argv) && ("--force" in argv || !produced(refinement_product(cfg, case)))
 
 "Whether this run runs stage `name`: `--stage` lists it, or none is given (Eval's `run_stages` rule)."
 stage_runs(name::AbstractString; argv = ARGS) = (s = cli_option(argv, "stage", ""); isempty(s) || name in split(s, ','))

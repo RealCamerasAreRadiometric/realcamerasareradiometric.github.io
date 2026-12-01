@@ -1,10 +1,10 @@
 # The run's support is Core's imaged region of a camera whose lens coverage is the capture set's image region: MEASURED on the set's
-# own photographs by its keyed step (`measure_image_region`: detect_image_circle; its rc/image_region/v1.0 record, read by
+# own photographs by its keyed step (`measure_image_region`: detect_image_circle; its rc/image_region/v2.0 record, read by
 # `run_lens_coverage` through `camera.lens_coverage`) or the sensor, never predicted from a lens (a lens's fold says where the MODEL is
 # valid, not where light falls): the grid's lens coverage, the masks, the focus nodes' support and the vignetting's radius all read it.
 
 @testitem "imaged region: the measured image region, stored by the grid" setup = [RCFixtures] begin
-    using RadiometricCamera: grid_model, in_domain
+    using RadiometricCamera: _image_start, in_domain
     using StaticArrays, Random, Statistics, PNGFiles, ImageCore
     using VisualGeometryToolkitCore: thrown_message
     using VisualRadiometryToolkitCore: TensorProductVignetting, RadialVignetting, with_control_points
@@ -18,8 +18,8 @@
     inside(r, (x, y)) = VgtkCore.Point2{Float64}(x, y) ∈ r
     # a grid built from the lens does not inherit its fold: its lens coverage is the one it is given (the source's, the sensor, by
     # default)
-    @test VgtkCore.lens_coverage(grid_model(fish, 35, 25)) == VgtkCore.Rect2{Float64}(0, 0, W, H)
-    g = VgtkCore.with_lens_coverage(grid_model(fish, 35, 25), circle)
+    @test VgtkCore.lens_coverage(_image_start(fish, (35, 25)).camera) == VgtkCore.Rect2{Float64}(0, 0, W, H)
+    g = VgtkCore.with_lens_coverage(_image_start(fish, (35, 25)).camera, circle)
     @test VgtkCore.lens_coverage(g) == circle
     @test all(inside(VgtkCore.imaged_region(g), p) == inside(region, p) for p in raster)
     # the record stores it: a grid read back keeps its lens coverage
@@ -52,7 +52,7 @@
     nb = RC.focus_grid_nodes(region)
     @test length(nb) == 25 && nb[1] == SVector(110.0, 24.0) && nb[25] == SVector(410.0, 324.0)
     @test count(sup, nb) == 13 && all(p -> sup(p) == inside(region, (p[1], p[2])), nb)
-    fs = RC.focus_start_nodes(VgtkCore.with_lens_coverage(fish, circle), RC.PipelineOptions().focus)
+    fs = RC.focus_start_nodes(VgtkCore.with_lens_coverage(fish, circle), RC.CalibrationSettings().focus)
     @test fs.nodes == nb[[7, 8, 9, 12, 13, 14, 17, 18, 19]] && fs.nodes_box == nb && all(sup, fs.nodes)
     @test RC.focus_grid_nodes(VgtkCore.imaged_region(fish)) == VgtkCore.grid_nodes(5, VgtkCore.Rect2(VgtkCore.imaged_region(fish)))
     @test_throws ArgumentError RC._check_focus_nodes(nb[1:3], fish)
@@ -75,10 +75,10 @@
     @test all(p -> !inside(region, p) || full(SVector(p...)) ≈ junk(SVector(p...)), raster)
 
     # no image circle (the lens lights the whole sensor): the region is the sensor's rect, every grid node interior
-    pin = cam(VgtkCore.Pinhole(), 416.0, (260.0, 174.0), W, H; f_y = 417.6)
+    pin = cam(VgtkCore.Lens(VgtkCore.Perspective()), 416.0, (260.0, 174.0), W, H; f_y = 417.6)
     rp = VgtkCore.imaged_region(pin)
     @test !(VgtkCore.lens_coverage(pin) isa VgtkCore.Ellipse) && all(inside(rp, p) for p in raster)
-    gp = grid_model(pin, 10, 10)
+    gp = _image_start(pin, (10, 10)).camera
     @test VgtkCore.lens_coverage(gp) == VgtkCore.Rect2{Float64}(0, 0, W, H) && all(RC.grid_present(gp))
     @test all(VgtkCore.pixel_mask(rp, W, H)) && radius(VgtkCore.lens_coverage(pin)) ≈ hypot(W, H) / 2
     @test all(RC._focus_support(pin, rp), VgtkCore.grid_nodes(5, VgtkCore.Rect(0, 0, W, H)))
@@ -103,15 +103,15 @@
     rec = joinpath(mktempdir(), "image_region.json"); RC.save_image_region(rec, m; provenance = (; source = "the test's frames"))
     r = RC.load_image_region(rec)
     @test r.lens_coverage == e && r.extent == (W, H) && r.frames == m.frames
-    @test RC.run_lens_coverage(PipelineOptions(; camera = RC.CameraOptions(; lens_coverage = rec)), W, H) == e
+    @test RC.run_lens_coverage(RC.RunOptions(; camera = RC.CameraOptions(; lens_coverage = rec)), W, H) == e
     # no fallback: a record of other photographs, a missing record, a record of another kind — each refused by name
-    @test occursin("photographs, the run's are", thrown_message(() -> RC.run_lens_coverage(PipelineOptions(; camera = RC.CameraOptions(; lens_coverage = rec)), W + 2, H)))
-    @test occursin("no image-region record", thrown_message(() -> RC.run_lens_coverage(PipelineOptions(; camera = RC.CameraOptions(; lens_coverage = rec * ".missing")), W, H)))
+    @test occursin("photographs, the run's are", thrown_message(() -> RC.run_lens_coverage(RC.RunOptions(; camera = RC.CameraOptions(; lens_coverage = rec)), W + 2, H)))
+    @test occursin("no image-region record", thrown_message(() -> RC.run_lens_coverage(RC.RunOptions(; camera = RC.CameraOptions(; lens_coverage = rec * ".missing")), W, H)))
     RC.save_initialization_region(dirname(rec), circle)
-    @test occursin("rc/image_region/v1.0", thrown_message(() -> RC.load_image_region(joinpath(dirname(rec), RC.INITIALIZATION_REGION_FILE))))
+    @test occursin("rc/image_region/v2.0", thrown_message(() -> RC.load_image_region(joinpath(dirname(rec), RC.INITIALIZATION_REGION_FILE))))
     # opt-in: a set stating the sensor is the sensor's rectangle, nothing measured — never a grid start's stored region (no fallback)
-    @test RC.run_lens_coverage(PipelineOptions(), W, H) === nothing && RC.PipelineOptions().camera.lens_coverage == "sensor"
-    @test VgtkCore.lens_coverage(VgtkCore.with_lens_coverage(g, RC.run_lens_coverage(PipelineOptions(), W, H))) == VgtkCore.Rect2{Float64}(0, 0, W, H)
+    @test RC.run_lens_coverage(RC.RunOptions(), W, H) === nothing && RC.RunOptions().camera.lens_coverage == "sensor"
+    @test VgtkCore.lens_coverage(VgtkCore.with_lens_coverage(g, RC.run_lens_coverage(RC.RunOptions(), W, H))) == VgtkCore.Rect2{Float64}(0, 0, W, H)
     # the detector is the step's alone: measured on the device (GPU first), never inside a run
     calls = Ref(0)
     stub(rng, fs; outlier_halfwidth, device) = (calls[] += 1; nothing)

@@ -5,7 +5,7 @@
 #
 # A config of record has three tables, each key checked, and an optional fourth:
 #   [experiment]  case (the file's name) and dataset (its input tier under data_root())
-#   [pipeline]    the full RadiometricCamera.PipelineOptions table of the run;
+#   [pipeline]    the full table of the run's RadiometricCamera options (its RunOptions and CalibrationSettings);
 #                 its input paths are relative to data_root() or `run:<id>` (a
 #                 [runs.<id>]: a derived file, produced on demand), and io.out is the
 #                 driver's (the run's keyed directory), never the config's
@@ -13,7 +13,7 @@
 #   [runs.<id>]   the derived files [pipeline] names as `run:<id>` (src/drivers.jl
 #                 check_runs_table: e.g. the board's distance map, scripts/distance_maps.jl)
 # =============================================================================
-using RadiometricCamera: RadiometricCamera, PipelineOptions, pipeline_options
+using RadiometricCamera: RadiometricCamera, pipeline_options
 import VisualGeometryToolkitCore as VgtkCore
 
 "The keys of the tables of a calibration config other than `[pipeline]` (which `pipeline_options` checks)."
@@ -29,7 +29,7 @@ input path, an output path or declared no path).
 """
 const PIPELINE_INPUT_KEYS = RadiometricCamera.PIPELINE_PATH_KEYS
 
-"The `[pipeline]` keys that name an output (`RadiometricCamera.PIPELINE_OUTPUT_KEYS`): `io.out` is set by the driver; `io.save_init` (a diagnostic dump) and `lm.log` are refused."
+"The `[pipeline]` keys that name an output (`RadiometricCamera.PIPELINE_OUTPUT_KEYS`; current keys, a table names them as its version does, `config_key`): `io.out` is set by the driver; `io.save_init` (a diagnostic dump) and the optimizer's log are refused."
 const PIPELINE_OUTPUT_KEYS = RadiometricCamera.PIPELINE_OUTPUT_KEYS
 
 # The value of `table.key` in a [pipeline] table, "" when absent.
@@ -39,9 +39,9 @@ function _pipeline_value(table::AbstractDict, key::AbstractString)
 end
 
 """
-    load_calibration_config(path) -> (cfg, opts)
+    load_calibration_config(path) -> (cfg, run, settings)
 
-Read a calibration config of record: the parsed TOML `cfg` and the run's `PipelineOptions` `opts`. Every table and key is checked
+Read a calibration config of record: the parsed TOML `cfg`, the run's `RunOptions` `run` and its `CalibrationSettings` `settings`. Every table and key is checked
 (an unknown one is an `ArgumentError` naming it and the allowed ones), `[experiment] case` must be the file's name, and a
 `[pipeline]` output key (`PIPELINE_OUTPUT_KEYS`) is refused: the run's output directory is the driver's.
 """
@@ -67,16 +67,16 @@ function load_calibration_config(path::AbstractString)
     _pipeline_value(cfg["pipeline"], "camera.lens_coverage") == RadiometricCamera.SENSOR_LENS_COVERAGE ||
         throw(ArgumentError("$path [pipeline.camera] lens_coverage: a calibration case states \"sensor\" (its lens lights the whole sensor; " *
                             "a measured image region is a step of the paper's configs, src/image_region.jl)"))
-    for k in PIPELINE_OUTPUT_KEYS
+    for k in (RadiometricCamera.config_key(cfg["pipeline"], k) for k in PIPELINE_OUTPUT_KEYS)
         isempty(_pipeline_value(cfg["pipeline"], k)) ||
             throw(ArgumentError("$path: [pipeline] $k is an output; the driver writes the run into its keyed directory"))
     end
-    opts = try
+    run, settings = try
         pipeline_options(cfg["pipeline"])
     catch err
         err isa ArgumentError ? throw(ArgumentError("$path [pipeline]: $(err.msg)")) : rethrow()
     end
-    return cfg, opts
+    return cfg, run, settings
 end
 
 """
@@ -104,7 +104,7 @@ end
     calibration_products(cfg; threads = execution_threads()) -> (; selfcheck, output, start, refine, evaluate, figures)
 
 The products of a calibration case `cfg` (scripts/calibrate.jl), each keyed by only what it reads, under the driver's name: its
-start (stage start: `start_settings` of its [pipeline], the start record's schema), its refinement (`refine_settings` and the
+start (stage start: `start_settings` of its [pipeline], the start record's schema), its refinement (`refinement_settings` and the
 start's key; a self-check, `selfcheck.only`, is one product keyed by its whole [pipeline], no start), the metrics (evaluate) and the
 summary table (figures, keyed by `[render]`); the thread count `threads` keys the start and the refinement (bin/refine.jl).
 """
@@ -118,7 +118,7 @@ function calibration_products(cfg::AbstractDict; threads::AbstractString = execu
                                                      "start_record" => RadiometricCamera.RECORD_SCHEMAS.refinement_start, runs...);
                            experiment = "calibrate", output = RadiometricCamera.START_RECORD_FILE, threads)
     refine = selfcheck ? driver_product("refine", Dict{String, Any}("experiment" => e, "pipeline" => cfg["pipeline"], runs...); experiment = "calibrate", output, threads) :
-             driver_product("refine", Dict{String, Any}("experiment" => e, "refine" => refine_settings(cfg), "upstream" => Dict("start" => start.key));
+             driver_product("refine", Dict{String, Any}("experiment" => e, "refine" => refinement_settings(cfg), "upstream" => Dict("start" => start.key));
                             experiment = "calibrate", output, threads)
     evaluate = driver_product("evaluate", Dict{String, Any}("experiment" => e, "upstream" => Dict("refine" => refine.key));
                               experiment = "calibrate", output = "metrics.toml", threads = nothing)

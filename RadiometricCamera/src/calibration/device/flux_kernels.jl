@@ -16,9 +16,45 @@ function _launch_rows(f, be, px; workgroupsize = nothing)
     R = _row_type(f)
     F = _row_float(R)
     out = KA.allocate(be, F, (sizeof(R) ÷ sizeof(F)) * length(px))
-    # 16 pixels a workgroup on the host: KernelAbstractions' CPU backend gives each thread whole groups, and a pixel's flux is ≈ 50 µs,
-    # so every thread works (the flux of a 1,728-pixel view 49 ms → 5.5 ms on 32 threads, 2026-11-20; the same bits)
-    VgtkCore.pointwise!(f, reinterpret(R, out), px; exec = VgtkCore.OnBackend(be; workgroupsize, host_workgroupsize = 16))
+    VgtkCore.pointwise!(f, reinterpret(R, out), px; exec = _pixel_rows_exec(be, workgroupsize))
+    return out
+end
+"""
+    _pixel_rows_exec(be, requested = nothing)
+
+The launch policy of a per-pixel kernel on the backend `be`, Core's `OnBackend(be; workgroupsize = requested, host_workgroupsize = 16)`:
+16 pixels a workgroup on the host, the kernel's `requested` one on a device (its register budget; `nothing`: the backend's choice). KernelAbstractions' CPU backend gives each thread whole workgroups, and its
+default group is 1024 items: a view of a run's 8,192 to 16,384 measured pixels then occupies 8 to 16 threads, a test board's 500
+one. A pixel's flux is ≈ 50 µs of work (96 rays, four radiance samples each), so 16 pixels a group cost nothing in scheduling and
+every thread works: the flux kernel of a 1,728-pixel view 49 ms → 5.5 ms on 32 threads (2026-11-20), the same bits (a pixel's value
+does not depend on its group). The policy of `_launch_rows`' functors and the Jacobian's row kernel (`_jacobian_row!`,
+`launch_rows!`).
+"""
+_pixel_rows_exec(be, requested = nothing) = VgtkCore.OnBackend(be; workgroupsize = requested, host_workgroupsize = 16)
+
+"""A row job (`launch_rows!`): `row!(out, i, args...)` writes row `i` of `out`. A per-index functor of Core's `pointwise!`: the
+row function a singleton, `out` and the tuple `args` adapted to the backend as its fields (one kernel argument each); its value
+the `UInt8` 0 (`pointwise!`'s output, nothing read)."""
+struct _RowJob{R, O, A}
+    row!::R
+    out::O
+    args::A
+end
+Adapt.adapt_structure(to, j::_RowJob) = _RowJob(j.row!, adapt(to, j.out), adapt(to, j.args))
+Base.@propagate_inbounds (j::_RowJob)(i) = (j.row!(j.out, i, j.args...); 0x00)
+
+"""
+    launch_rows!(row!, out, n, args...; exec = OnBackend(get_backend(out))) -> out
+
+`row!(out, i, args...)` for `i in 1:n` as ONE launch of Core's public `pointwise!` (a `_RowJob` over the indices `1:n`, on the backend
+and workgroup of `exec`), then a synchronize: the row kernels of the Jacobian, the closed-form design rows and the closed-form cost and
+normal-equation rows, and the paper project's sparse-operator kernels (experiments/src/texture_recovery.jl). `row!` is a function
+singleton and its state travels in `args` (arrays, tuples of them), as a device kernel receives it. `n = 0` launches nothing. A row's bits do not depend on the launch.
+"""
+function launch_rows!(row!::F, out, n::Integer, args::Vararg{Any, N}; exec::VgtkCore.OnBackend = VgtkCore.OnBackend(KA.get_backend(out))) where {F, N}
+    n > 0 || return out
+    VgtkCore.pointwise!(_RowJob(row!, out, args), KA.allocate(exec.backend, UInt8, Int(n)), Base.OneTo(Int(n)); exec)
+    KA.synchronize(exec.backend)
     return out
 end
 
@@ -71,7 +107,7 @@ _row_type(f::_PartsAt{J, NV}) where {J, NV} = (F = _float_of(f.st); Tuple{SMatri
 end
 
 """The [`PixelParts`](@ref) of a masked pixel id of view `k` (`pixel_parts`, in the float type of `st`): the closed-form solves'
-parts kernel (`all_parts`)."""
+parts kernel (`all_parts!`)."""
 struct _PixelPartsAt{V, M, L, S, T}
     k::Int32
     H::Int32

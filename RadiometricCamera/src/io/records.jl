@@ -5,8 +5,9 @@
 #
 #   rc/radiometric_camera/v3.1   a CalibratedCamera         {<VisualGeometryToolkitIO's envelope>, <camera body>, "observation_model", "settings"}
 #   rc/radiometric_target/v2.0   a RadiometricTarget        {<VisualGeometryToolkitIO's envelope>, <target body>}
-#   rc/run_parameters/v3.0       a refinement's run         {<VisualGeometryToolkitIO's envelope; units.length "m">, <what the run was given and measured>}
-#   rc/initialization_region/v1.0  the grids' start region  {<VisualGeometryToolkitIO's envelope>, "initialization_region" VisualGeometryToolkitIO's region body} (initialization_region.json)
+#   rc/run_parameters/v5.0       a refinement's run         {<VisualGeometryToolkitIO's envelope; units.length "m">, <what the run was given and measured>}
+#   rc/initialization_region/v2.0  the grids' start region  {<VisualGeometryToolkitIO's envelope>, "initialization_region" VisualGeometryToolkitIO's region body} (initialization_region.json)
+#   rc/image_region/v2.0         a capture set's measured image region  {<VisualGeometryToolkitIO's envelope>, "lens_coverage" VisualGeometryToolkitIO's region body, …} (image_region.json)
 #   rc/calibration_state/v3.1    a refinement's state       {<VisualGeometryToolkitIO's envelope>, "camera", "target", "poses", "light", "settings", "observation_model"[, "page_flip"]}
 #
 # VisualGeometryToolkitIO's envelope (`write_record(path, record; style)`): the `schema`, the `generator`, ONE `units` object
@@ -18,7 +19,7 @@
 # characterisation and the photograph kind a prediction must read its photographs under (the v1/v2 state's version step is retired
 # with them: old records are refused, never migrated).
 #
-# The camera body: "camera" VisualGeometryToolkitIO's bounded camera body (`camera_json(::BoundedCamera, frame; length_unit)`: the model's body — K in
+# The camera body: "camera" VisualGeometryToolkitIO's bounded camera body (`camera_json(frame, ::BoundedCamera; length_unit)`: the model's body — K in
 # COLMAP pixels and the lens record — the extent, the sensor's pitch and the lens coverage), "aperture" {"radius"} (a length),
 # "focus" the focus surface as a parametric record {"type", "nodes", "parameters", "unit": "1/m"} (the nodal inverse distances t̂ᵢ;
 # its type "sensor_thin_plate_spline", its nodes COLMAP pixels), "vignetting" VisualRadiometryToolkitIO's vignetting body (a camera without vignetting has none: saving it is refused there); a camera record also
@@ -45,20 +46,20 @@
 """The schema of each RadiometricCamera kind, by its name: the version this package writes and reads (VisualGeometryToolkitIO's envelope). An
 earlier version (an earlier release's, on an earlier envelope) is refused by name: regenerate it."""
 const RECORD_SCHEMAS = (radiometric_camera = "rc/radiometric_camera/v3.1", radiometric_target = "rc/radiometric_target/v2.0",
-                        calibration_state = "rc/calibration_state/v3.1", run_parameters = "rc/run_parameters/v3.0",
+                        calibration_state = "rc/calibration_state/v3.1", run_parameters = "rc/run_parameters/v5.0",
                         # the initialization region of the grid cameras in a directory (initialization_region.json): their start's region
-                        initialization_region = "rc/initialization_region/v1.0",
+                        initialization_region = "rc/initialization_region/v2.0",
                         # the run's reports (VisualGeometryToolkitIO's `write_record` states every file's schema): the self-check's summary and per-view
                         # vectors (selfcheck.json, selfcheck_vectors.json)
                         selfcheck = "rc/selfcheck/v1.0", selfcheck_vectors = "rc/selfcheck_vectors/v1.0",
                         # the start of a refinement (start.json of a start record: start/start_record.jl)
                         refinement_start = "rc/refinement_start/v1.0",
                         # the measured image region of a capture set (its keyed step: start/image_region.jl; camera.lens_coverage)
-                        image_region = "rc/image_region/v1.0")
+                        image_region = "rc/image_region/v2.0")
 
-const _COLMAP = VgtkCore.PixelFrame{:colmap}       # the pixel frame RC's models are in (frames rule 1); every record declares it
+# the pixel frame RC's models are in (frames rule 1), `PixelFrame{:colmap}`: every record declares it
 # The style of an RC record with lengths in `u`: its `units` object (VisualGeometryToolkitIO's envelope) declares `u` and the COLMAP pixel frame.
-_style(u) = VgtkIO.VgioStyle(; length_unit = u, pixel_frame = _COLMAP)
+_style(u) = VgtkIO.VgioStyle(; length_unit = u, pixel_frame = VgtkCore.PixelFrame{:colmap})
 # The focus surface's type in a record: the thin plate spline over the sensor (its nodes COLMAP pixels). The types of the removed
 # focus surfaces on the chief directions are refused by name (`_focus_from_body`).
 const FOCUS_TYPE = "sensor_thin_plate_spline"
@@ -70,10 +71,10 @@ _floats(v) = Float64[Float64(x::Real) for x in v]
 _with_metres(x) = VgtkCore.has_units(x) ? x : VgtkCore.with_unit(x, VgtkCore.m)
 
 # ---- the radiometric camera ----------------------------------------------------------------------------------------------------
-# The camera body: VisualGeometryToolkitIO's BOUNDED camera body (`camera_json(camera::BoundedCamera, frame; length_unit)`, camera_schema.jl, the body a
+# The camera body: VisualGeometryToolkitIO's BOUNDED camera body (`camera_json(frame, camera::BoundedCamera; length_unit)`, camera_schema.jl, the body a
 # camera store's entry and a rig sensor embed): the model's body (K in COLMAP pixels,
 # the lens record, a SplineLens's `{"spline": …}` too), the extent, the sensor's `pitch` when the camera is bounded by a physical `Sensor` and its `lens_coverage` (the image
-# circle) when the lens does not cover the whole sensor. Read back by `camera_from_json(BoundedCamera, body, frame; length_unit)`.
+# circle) when the lens does not cover the whole sensor. Read back by `camera_from_json(BoundedCamera, frame, body; length_unit)`.
 _aperture_body(u, c) = (radius = _len(c.aperture_radius, u),)
 
 """The lens of a camera body (VisualGeometryToolkitIO's bounded body: its pitch and lens coverage too). A non-central body — the record of the removed
@@ -82,7 +83,7 @@ function _lens_from_body(s, b, aperture)
     haskey(aperture, :radius_grid) && throw(ArgumentError(
         "the record holds a non-central camera (its aperture has a `radius_grid`): the non-central spline model is removed, every camera " *
         "is central; regenerate the record from a central start"))
-    return VgtkIO.camera_from_json(VgtkCore.BoundedCamera, b, _COLMAP; length_unit = s.length_unit)
+    return VgtkIO.camera_from_json(VgtkCore.BoundedCamera, VgtkCore.PixelFrame{:colmap}, b; length_unit = s.length_unit)
 end
 
 _focus_body(f::Focus) = (type = FOCUS_TYPE, nodes = [Float64[n[1], n[2]] for n in f.nodes], parameters = Float64.(collect(f.t̂_i)),
@@ -101,33 +102,31 @@ end
 # (RC's own functions, not methods of JSON.lower / JSON.lift: the camera type is VisualRadiometryToolkitCore's and the style VisualGeometryToolkitIO's — a
 # method here would be type piracy; the kind `rc/radiometric_camera` is RC's)
 _camera_body(s::VgtkIO.VgioStyle, c::RadiometricCameraModel) = (
-    camera = VgtkIO.camera_json(c.geometric, _COLMAP; length_unit = s.length_unit), aperture = _aperture_body(s.length_unit, c), focus = _focus_body(c.focus),
+    camera = VgtkIO.camera_json(VgtkCore.PixelFrame{:colmap}, c.geometric; length_unit = s.length_unit), aperture = _aperture_body(s.length_unit, c), focus = _focus_body(c.focus),
     vignetting = c.vignetting,
 )
 # A blur block's PLANE (VisualGeometryToolkitIO's blur body names it; its covariance's frame in memory): the print's blur is on the board's printed
-# plane, `PRINT_PLANE` (a length², the record's `units.length`²). RC holds it unlabeled in memory (one board): the plane is stated at
+# plane, `TargetPlaneFrame{:board}` (a length², the record's `units.length`²; RC's one target). RC holds it unlabeled in memory (one board): the plane is stated at
 # the record's boundary and checked on read, so a block of another plane never lifts into it.
-"""The plane a radiometric target's print blur is recorded on: the printed board's (`TargetPlaneFrame{:board}`; RC's one target)."""
-const PRINT_PLANE = VgtkCore.TargetPlaneFrame{:board}
 _plane(::VgtkCore.CovMat{N, T, M, F}) where {N, T, M, F} = F
 _on_plane(::Type{F}, b::VgtkCore.GaussianBlur) where {F} = VgtkCore.GaussianBlur(VgtkCore.relabel(F, cov(b)))
 _unlabeled(b::VgtkCore.GaussianBlur) = _on_plane(VgtkCore.UnlabeledFrame{2}, b)
 _plane_name(F) = F <: VgtkCore.PixelFrame ? "the pixel frame $(VgtkIO.pixel_frame_name(F))" : string(nameof(F), F isa DataType && !isempty(F.parameters) ? "{$(repr(F.parameters[1]))}" : "")
 function _print_blur(s, b)
     blur = JSON.lift(s, VgtkCore.GaussianBlur, b)
-    _plane(cov(blur)) === PRINT_PLANE ||
+    _plane(cov(blur)) === VgtkCore.TargetPlaneFrame{:board} ||
         throw(ArgumentError("print_blur: a blur on the print is on the board's plane (\"frame\": \"target:board\"), got $(_plane_name(_plane(cov(blur))))"))
     return _unlabeled(blur)
 end
 function _check_pixel_frame(path, r)
-    r.units.pixel == VgtkIO.pixel_frame_name(_COLMAP) ||
+    r.units.pixel == VgtkIO.pixel_frame_name(VgtkCore.PixelFrame{:colmap}) ||
         throw(ArgumentError("$path: RadiometricCamera's models are in COLMAP pixels, the record states the pixel frame $(repr(r.units.pixel))"))
     return r
 end
 
 function _camera_from_body(s::VgtkIO.VgioStyle, r)
     lens = _lens_from_body(s, r.camera, r.aperture)
-    return RadiometricCameraModel(lens, _focus_from_body(r.focus), VgtkIO.metres(r.aperture.radius, s.length_unit),
+    return RadiometricCameraModel(lens, _focus_from_body(r.focus), VgtkIO.meters(r.aperture.radius, s.length_unit),
                                   JSON.lift(s, AbstractVignetting, r.vignetting))
 end
 
@@ -166,14 +165,14 @@ function JSON.lower(s::VgtkIO.VgioStyle, t::RadiometricTarget)
                  t.aspect === nothing ? (;) : (warping_aspect = t.aspect,),
                  iszero(t.inplane) ? (;) : (inplane_print_error = _inplane_body(s, t.inplane),),
                  (material = _material_body(r.material), ink_spread = VgtkIO.write_length(r.ink_spread, u),
-                  print_blur = _on_plane(PRINT_PLANE, r.print_blur)))   # VisualGeometryToolkitIO's blur block on the board's plane, lengths² in u²
+                  print_blur = _on_plane(VgtkCore.TargetPlaneFrame{:board}, r.print_blur)))   # VisualGeometryToolkitIO's blur block on the board's plane, lengths² in u²
 end
 function JSON.lift(s::VgtkIO.VgioStyle, ::Type{RadiometricTarget}, b)
     u = s.length_unit
     target = haskey(b, :target) ? JSON.lift(s, VgtkCore.AbstractTarget, b.target) : nothing
     rad = TargetRadiometry(_material_from_body(b.material), VgtkIO.read_length(b.ink_spread::Real, u),
                            _print_blur(s, b.print_blur))   # (on the board's plane: m² quantities back)
-    h = SVector{HEIGHT_NC}(Float64[VgtkIO.metres(x, u) for x in b.warping::Vector{Any}])
+    h = SVector{HEIGHT_NC}(Float64[VgtkIO.meters(x, u) for x in b.warping::Vector{Any}])
     aspect = haskey(b, :warping_aspect) ? Float64(b.warping_aspect::Real) : nothing   # (a warped target without one: an ArgumentError)
     inplane = haskey(b, :inplane_print_error) ? _inplane_from_body(s, b.inplane_print_error) : zero(SVector{INPLANE_NC, Float64})
     return RadiometricTarget(target, h, aspect, rad; inplane)
@@ -276,7 +275,7 @@ load_radiometric_target(path::AbstractString) = ((r, s) = _read_kind(path, :radi
 """
     save_run_parameters(path, body; provenance = (;))
 
-A refinement's run as an `rc/run_parameters/v3.0` record (VisualGeometryToolkitIO's `write_record`): `body` (the pipeline's
+A refinement's run as an `rc/run_parameters/v5.0` record (VisualGeometryToolkitIO's `write_record`): `body` (the pipeline's
 `_run_parameters`: ASCII snake_case keys, no unit in a key, never a value the model records hold) under VisualGeometryToolkitIO's envelope — its
 lengths are plain metres, the `units` object's `length` "m"; its image quantities COLMAP pixels, the `units` object's `pixel`; the
 rest dimensionless. [`load_run_parameters`](@ref) reads it back.
@@ -289,8 +288,8 @@ end
 """
     load_run_parameters(path) -> record
 
-The `rc/run_parameters/v3.0` record of a refinement ([`save_run_parameters`](@ref)) as VisualGeometryToolkitIO's `read_record` reads it (a v2.0 record
-through its version step, `_run_parameters_v3`); another schema is an `ArgumentError`.
+The `rc/run_parameters/v5.0` record of a refinement ([`save_run_parameters`](@ref)) as VisualGeometryToolkitIO's `read_record` reads it (a v2.0,
+v3.0 or v4.0 record through its version steps, `_run_parameters_v3`, `_run_parameters_v4` and `_run_parameters_v5`); another schema is an `ArgumentError`.
 """
 load_run_parameters(path::AbstractString) = first(_read_kind(path, :run_parameters))
 
@@ -302,7 +301,7 @@ load_run_parameters(path::AbstractString) = first(_read_kind(path, :run_paramete
 # stored.
 _order_v3(type) = type == "pspline" ? 3 : nothing
 function _run_parameters_v3(t::AbstractDict)
-    t = Dict{String, Any}(t); t["schema"] = RECORD_SCHEMAS.run_parameters
+    t = Dict{String, Any}(t); t["schema"] = "rc/run_parameters/v3.0"   # v3.0, not the current version: the v4.0 step runs after it
     g = get(t, "grid", nothing)
     if g isa AbstractDict && haskey(g, "prior")
         g = Dict{String, Any}(g)
@@ -322,6 +321,45 @@ function _run_parameters_v3(t::AbstractDict)
     return t
 end
 VgtkIO.migrate_schema(::Val{Symbol("rc/run_parameters/v2.0")}, t::AbstractDict) = _run_parameters_v3(t)
+
+# ---- the version step of the American identifiers (owner decision 11): rc/run_parameters v3.0 → v4.0 ----------------------
+# The camera option's key, the record's location as the run was given it, is spelled `sensor_characterization` (British before),
+# and a frame's sensor-model `reason` of no record given, VisualGeometryToolkitCore's `ModelReason`, is `NoCharacterization` (the
+# value an earlier Core spelled British). Every other value as stored.
+function _run_parameters_v4(t::AbstractDict)
+    t = Dict{String, Any}(t); t["schema"] = "rc/run_parameters/v4.0"   # v4.0, not the current version: the v5.0 step runs after it
+    haskey(t, "sensor_characterisation") && (t["sensor_characterization"] = pop!(t, "sensor_characterisation"))
+    models = get(t, "sensor_models", nothing)
+    if models isa AbstractVector
+        t["sensor_models"] = Any[m isa AbstractDict && get(m, "reason", nothing) == "NoCharacterisation" ?
+                                 merge(Dict{String, Any}(m), Dict{String, Any}("reason" => "NoCharacterization")) : m for m in models]
+    end
+    return t
+end
+VgtkIO.migrate_schema(::Val{Symbol("rc/run_parameters/v3.0")}, t::AbstractDict) = _run_parameters_v4(t)
+
+# ---- the version step of the one termination record (audit3 NEW-5): rc/run_parameters v4.0 → v5.0 --------------------------
+# A v4.0 record stored a second stop-rule string, `stopped` (the last chunk's `StopRule` name, or "no LM iteration"), beside the
+# termination record `retcode`/`stop_rule`. v5.0 holds the termination record alone: `stopped` is dropped, and read as the record's
+# `stop_rule` where a record holds none. Every other value as stored.
+function _run_parameters_v5(t::AbstractDict)
+    t = Dict{String, Any}(t); t["schema"] = RECORD_SCHEMAS.run_parameters
+    stopped = pop!(t, "stopped", nothing)
+    stopped === nothing || haskey(t, "stop_rule") || (t["stop_rule"] = stopped)
+    return t
+end
+VgtkIO.migrate_schema(::Val{Symbol("rc/run_parameters/v4.0")}, t::AbstractDict) = _run_parameters_v5(t)
+# ---- the version step of the region bodies (owner decision 11, VisualGeometryToolkitIO 0.12): rc/initialization_region and rc/image_region v1.0 → v2.0 ----
+# The two kinds embed VisualGeometryToolkitIO's region body, whose polygon stores its star centre under "center" (it was "centre"):
+# VisualGeometryToolkitIO's `migrate_region`, the one step body of an embedding kind, renames it through every intersection's parts.
+# Every other key and value as stored (a rect, an ellipse, a circle: unchanged), so a v1.0 record reads as it did.
+function _region_v2(t::AbstractDict, kind::Symbol, key::String)
+    t = Dict{String, Any}(t); t["schema"] = RECORD_SCHEMAS[kind]
+    t[key] = VgtkIO.migrate_region(t[key])
+    return t
+end
+VgtkIO.migrate_schema(::Val{Symbol("rc/initialization_region/v1.0")}, t::AbstractDict) = _region_v2(t, :initialization_region, "initialization_region")
+VgtkIO.migrate_schema(::Val{Symbol("rc/image_region/v1.0")}, t::AbstractDict) = _region_v2(t, :image_region, "lens_coverage")
 # The removed kind rc/focus_ab (the focus A/B experiment's report, focus_ab.json) is refused by name wherever a record is read
 # through its version step (`VgtkIO.read_record`): the experiment is decided and the report is no longer written or read.
 _refuse_focus_ab() = throw(ArgumentError(
@@ -339,7 +377,7 @@ const INITIALIZATION_REGION_FILE = "initialization_region.json"
 
 The initialization region `region` (any of VisualGeometryToolkitCore's regions, in pixels: a `Rect2`, an `Ellipse`, a `Circle`, their `RegionIntersection`
 or the `WholePlane`) of the grid cameras the pipeline writes in `dir` — the start's, where every one of them is defined as a start — as
-`dir/initialization_region.json`, an `rc/initialization_region/v1.0` record (VisualGeometryToolkitIO's region body). Written beside every grid the
+`dir/initialization_region.json`, an `rc/initialization_region/v2.0` record (VisualGeometryToolkitIO's region body). Written beside every grid the
 pipeline writes (the saved initialization, the checkpoints, the result), so each is a valid start ([`load_start`](@ref)).
 """
 function save_initialization_region(dir::AbstractString, region)
@@ -352,7 +390,8 @@ end
 """
     stored_initialization_region(grid_path) -> region
 
-The initialization region of the grid camera record `grid_path`: the `rc/initialization_region/v1.0` record beside it
+The initialization region of the grid camera record `grid_path`: the `rc/initialization_region/v2.0` record beside it (a v1.0 record
+reads through its version step)
 (`initialization_region.json`, [`save_initialization_region`](@ref)), any of VisualGeometryToolkitCore's regions. A grid without one (a run from a
 parametric start, defined by its own valid domain, records none) is an `ArgumentError` — a stored grid start never falls back to the
 whole sensor.
@@ -362,7 +401,7 @@ function stored_initialization_region(grid_path::AbstractString)
     if !isfile(f)
         again = _regenerate_hint(grid_path, "re-run the start that wrote it (its options' bin/refine.jl --stage=start)")
         throw(ArgumentError("$grid_path: no $INITIALIZATION_REGION_FILE beside it — a stored grid start is defined only on its run's " *
-                            "initialization region (rc/initialization_region/v1.0), never the sensor by default; a grid of an earlier run " *
+                            "initialization region (rc/initialization_region), never the sensor by default; a grid of an earlier run " *
                             "(of an earlier release, the region in its parameters.json) is regenerated: $again; a run from a parametric start " *
                             "records none"))
     end
@@ -373,7 +412,7 @@ end
 """
     save_image_region(path, m; provenance = (;))
 
-The measured image region `m` of a capture set ([`measure_image_region`](@ref)'s result) as an `rc/image_region/v1.0` record
+The measured image region `m` of a capture set ([`measure_image_region`](@ref)'s result) as an `rc/image_region/v2.0` record
 (VisualGeometryToolkitIO's `write_record`): `lens_coverage` the region (VisualGeometryToolkitIO's region body, a leaf: the measured `Ellipse`, COLMAP pixels of the raw grid),
 `extent` the photographs' `[W, H]`, `frames` the photographs it was measured on and the detector's diagnostics (`center_scale`,
 `axes_scale` px, `inliers` of `candidates` rim candidates, the largest `rim_gap` rad, `cut` by the frame). Read by
@@ -392,7 +431,7 @@ end
 """
     load_image_region(path) -> (; lens_coverage, extent, frames, record)
 
-The `rc/image_region/v1.0` record `path` ([`save_image_region`](@ref)): its measured lens coverage (an `Ellipse` or a `Circle`,
+The `rc/image_region/v2.0` record `path` ([`save_image_region`](@ref); a v1.0 record reads through its version step): its measured lens coverage (an `Ellipse` or a `Circle`,
 COLMAP pixels), the photographs' `(W, H)`, the frames it was measured on, and the record as read. Another schema is an
 `ArgumentError` naming it.
 """
@@ -417,18 +456,18 @@ _poses_trajectory(poses, names) = VgtkCore.Trajectory(VgtkCore.ViewFrame{:cam}, 
     images = Dict(k => String(names[k]) for k in eachindex(names)))
 
 """
-    save_state(path, s::CalibrationState, names; page_flip = nothing, provenance = (;))
+    save_state(path, f::CalibrationData, θ::CalibrationParameters, names; page_flip = nothing, provenance = (;))
     save_state(path, state::NamedTuple; length_unit = mm, provenance = (;))
 
 A refinement's state as an `rc/calibration_state/v3.1` record (VisualGeometryToolkitIO's file boundary; `records.jl`'s header): the
 radiometric camera, the radiometric target, the poses of the photographs (`names`, in order) as VisualGeometryToolkitIO's trajectory body, the light as VisualRadiometryToolkitIO's
-environment light body, the render settings, the photographs' observation model (`observation_model(s)`) and the page's ±y choice
+environment light body, the render settings, the photographs' observation model (`observation_model(f)`) and the page's ±y choice
 (`page_flip`, the Schöps front end's; omitted when `nothing`). `state` holds the fields [`load_state`](@ref) returns (`camera, target,
 poses, names, light, settings, observation, page_flip`). A run's labels (the iteration, the costs) go in `provenance`.
 """
-save_state(path::AbstractString, s::CalibrationState, names; page_flip = nothing, provenance::NamedTuple = (;)) =
-    save_state(path, (; camera = s.camera, target = radiometric_target(s), poses = s.poses, names, light = s.light, settings = s.settings,
-                        observation = observation_model(s), page_flip); provenance)
+save_state(path::AbstractString, f::CalibrationData, θ::CalibrationParameters, names; page_flip = nothing, provenance::NamedTuple = (;)) =
+    save_state(path, (; camera = θ.camera, target = radiometric_target(f, θ), poses = θ.poses, names, light = θ.light, settings = f.settings,
+                        observation = observation_model(f), page_flip); provenance)
 function save_state(path::AbstractString, st::NamedTuple; length_unit = VgtkCore.mm, provenance::NamedTuple = (;))
     s = _style(length_unit)
     body = merge((schema = RECORD_SCHEMAS.calibration_state,),

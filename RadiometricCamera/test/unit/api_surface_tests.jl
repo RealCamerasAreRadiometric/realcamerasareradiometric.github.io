@@ -13,13 +13,14 @@
     exported = Set(n for n in names(RC) if Base.isexported(RC, n) && n !== :RadiometricCamera)   # (names() lists the public names too)
     @test exported == documented
     @test length(exported) <= 20                                                   # a headline, not the package
-    @test !Base.ispublic(RC, :𝔣) && !Base.ispublic(RC, :𝔭) && RC.𝔣 === RC.VrtkCore.𝔣     # the paper's camera symbols are VisualRadiometryToolkitCore's
-    for n in (:Φ_pixel, :render_view, :build_problem, :run_lm!, :save_state, :load_distance_map, :selfcheck)
+    @test !isdefined(RC, :𝔣) && !isdefined(RC, :𝔭) && RC.focus_point === RC.VrtkCore.focus_point     # the camera's maps are VisualRadiometryToolkitCore's (its 0.2.0: no notation alias)
+    for n in (:Φ_pixel, :render_view, :save_state, :load_distance_map, :selfcheck)
         @test Base.ispublic(RC, n) && !Base.isexported(RC, n)
     end
+    @test !any(n -> Base.ispublic(RC, n), (:_build_problem, :_build_problem_grid, :_calibration_start))   # the LM problem builders and the start: internal (audit3 NEW-1, NEW-3)
     # the board is VisualRadiometryToolkitCore's textured target with its own state, and there is no scene (owner 2026-11-20): its names
     # are that package's (imported here where used, never public here), and the retired ones are refused by name with the replacement
-    @test RC.TexturedTarget === RC.VrtkCore.TexturedTarget && RC.TargetState === RC.VrtkCore.TargetState && RC.𝔟 === RC.VrtkCore.target_center
+    @test RC.TexturedTarget === RC.VrtkCore.TexturedTarget && RC.TargetState === RC.VrtkCore.TargetState && !isdefined(RC, :𝔟)   # the board's centre: Core's `centroid`
     @test !any(n -> Base.ispublic(RC, n), (:TexturedTarget, :TargetState, :PrintedTarget, :BoardSurface, :Scene, :with_surface, :with_state, :ρ_c, :𝔟,
                                            :intersect_board, :HEIGHT_NC, :edge_albedo))
     @test_throws "the board is VisualRadiometryToolkitCore's `TexturedTarget`" RC.PrintedTarget(nothing, nothing)
@@ -27,7 +28,7 @@
     @test_throws "there is no scene type. The image size is the camera's" RC.Scene(nothing, 4, 4)
     @test_throws "VisualRadiometryToolkitCore's `with_state(board, state)`" RC.with_surface(nothing, nothing)
     # the names that moved to VisualRadiometryToolkitCore are not defined here (no refusal stub): call VisualRadiometryToolkitCore's
-    @test all(n -> !isdefined(RC, n) || parentmodule(getfield(RC, n)) !== RC, (:ρ_c, :edge_albedo, :posed_target, :physical_chart))
+    @test all(n -> !isdefined(RC, n) || parentmodule(getfield(RC, n)) !== RC, (:albedo, :edge_albedo, :posed_target, :physical_chart))
     for n in (:sphere_radius, :HEIGHT_NFREE, :height_basis, :height_manifold, :height_nparams, :board_surface, :set_surface!, :load_distance_map)
         @test Base.ispublic(RC, n)                                                 # the calibration's share of the board stays here
     end

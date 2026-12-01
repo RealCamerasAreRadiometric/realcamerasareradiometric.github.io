@@ -165,7 +165,7 @@ end
 detect() = (require_stage_inputs(CFG, "detect"); nothing)
 
 # ---- init: the poses of the sheet's photographs ------------------------------------------------------------------------------
-upstream_product() = refine_product(REFINEMENT, CASE)
+upstream_product() = refinement_product(REFINEMENT, CASE)
 state_path() = joinpath(product_dir(upstream_product()), CFG["upstream"]["state"])
 function require_state()
     isfile(state_path()) && return state_path()
@@ -199,7 +199,7 @@ poses(p) = produce(p; product_records(DRIVER, CFG_PATH)...) do dir
     isempty(views) && error("poses: no photograph got a pose")
     write_poses(joinpath(dir, "poses.json"), views, allr, XY, nan; W, H, centre_rho = Float64(CFG["texture"]["centre_rho"]), edge_rho = Float64(CFG["texture"]["edge_rho"]),
                 label = "$(CFG["experiment"]["name"]): case $CASE held fixed")
-    S = residual_summary(allr)
+    S = residual_statistics(allr)
     say(@sprintf("RESULT: %d photographs with a pose, %d blobs (%d not projected): reprojection median %.4f / mean %.4f / RMS %.4f / p95 %.4f / max %.3f px",
                  length(views), S.n, nan, S.median_px, S.mean_px, S.rms_px, S.p95_px, S.max_px))
     Produced(; inputs = [inputs; state; mine; theirs])
@@ -229,7 +229,7 @@ refine(fold::Integer) = produce(texture_product(fold); product_records(DRIVER, C
     # the camera held fixed is the calibration's COMPLETE camera (its observation model and render settings): the sheet's photographs
     # are read through RadiometricCamera's entry point under the camera's own sensor record, located by the case's characterisation input
     ctx = sheet_scene(RC.calibrated_camera(st), st.target, sheet, joinpath(sheet_dir(), "texture.png"), images, poses, W, H;
-                      characterisation = case_characterisation(REFINEMENT, CASE))
+                      characterization = case_characterization(REFINEMENT, CASE))
     circle = image_circle_of(st.camera)
     say(circle === nothing ? "image circle: none (the lens lights the whole sensor)" :
         @sprintf("image circle: the refinement's camera's lens coverage — centre (%.1f, %.1f), semi-axes %.1f / %.1f px", circle.center[1], circle.center[2], circle.a, circle.b))
@@ -248,7 +248,7 @@ refine(fold::Integer) = produce(texture_product(fold); product_records(DRIVER, C
     cells = select_cells(cnt, roles; min_fit_views = Int(s["min_fit_views"]), min_val_views = Int(s["min_val_views"]), min_test_views = Int(s["min_test_views"]),
                          min_pixels = Int(s["min_pixels"]))
     isempty(cells) && error("refine: no cell is covered by ≥ $(s["min_fit_views"]) fit, ≥ $(s["min_val_views"]) validation and ≥ $(s["min_test_views"]) test photographs with ≥ $(s["min_pixels"]) pixels")
-    run_page(ctx, samples, roles, cells, circle, dir; settings = s, device, values, weights, log = say)
+    run_page(ctx, samples, roles, cells, circle, dir; settings = s, stops = cgls_stops(CFG), device, values, weights, log = say)
     Produced(; inputs = [inputs; state; images; product_dir(poses_product())])
 end
 

@@ -24,7 +24,7 @@
 #
 # The scene is the README's: a W × H double-sphere fisheye over a 2 m checkerboard, `views` photographs rendered at a known
 # camera, material and lighting; the timed states start from a perturbed camera (a flat vignetting, another μ and lighting), as a
-# calibration does. The grid stages see the same scene through the fisheye's spline model (`grid_model`, `grid` controls).
+# calibration does. The grid stages see the same scene through the fisheye's spline model (`GridStart` of an `ImageLattice`, `grid` controls).
 #
 # Per stage: `first` (the first call: compilation and caches), `best` (the minimum of `reps` warm calls), `bytes` (the host
 # allocation of that call) and `value` (a checksum of the stage's result: two records of the same arithmetic agree in it, so a
@@ -32,9 +32,9 @@
 # awaited). The stages:
 #
 #   forward        mask, render (on the backend), pixel (1000 × Φ_pixel), flux (the flux kernel of one view), cost (every view's residual)
-#   closed form    parts (all_parts), radiometry_normal_equations, linear_blocks (Θ_l → Θ_v → μ), linear_joint (the joint LM)
+#   closed form    parts (all_parts!), radiometry_normal_equations, linear_blocks (Θ_l → Θ_v → μ), linear_joint (the joint LM)
 #   per view       view_jacobian (record, dual chunks, parts, rows), view_products (JᵀJ, Jᵀr of that Jacobian),
-#                  view_normal_equations (the two), lm1_view, lm3_view (run_lm!, 1 and 3 iterations)
+#                  view_normal_equations (the two), lm1_view, lm3_view (_lm_views!, 1 and 3 iterations)
 #   per tile       tile_normal_equations (every tile of one view: the batch and the tiles' rows and products),
 #                  tile_rows_products (the tiles' rows and products alone, the view's batch memoized; its value the cost sum
 #                  plus the number of tiles), lm1_grid
@@ -46,7 +46,6 @@ using RadiometricCamera, VisualGeometryToolkitCore, VisualRadiometryToolkitCore,
 using VisualGeometryToolkitCore: cost
 import JSON, NLLSsolver, Profile
 import KernelAbstractions as KA
-import VisualGeometryToolkitCore as VgtkCore
 const RC = RadiometricCamera
 
 option(key, default) = (i = findfirst(a -> startswith(a, key * "="), ARGS); i === nothing ? default : String(split(ARGS[i], "="; limit = 2)[2]))
@@ -68,15 +67,15 @@ const BE = RC.rc_backend(BACKEND; fallback = false)          # top level: the ve
 
 function benchmark_board()
     texture = [Float64(isodd(fld(i - 1, 32) + fld(j - 1, 32))) for i in 1:256, j in 1:256, c in 1:3]
-    board = RC.TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], texture; facing = [0.0, 0.0, 1.5])
+    board = RadiometricCamera.with_facing(RC.TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], texture), [0.0, 0.0, 1.5])
     f = 30.9 * W / 24
     K = CameraCalibrationMat(f, 0.0, 0.0, 0.0, f, 0.0, W / 2, H / 2, 1.0)
     lens = BoundedCamera(CameraModel(K; lens = Lens(DoubleSphere(0.25, 0.4))), Size2(W, H))
-    surface = WARP ? RC.TargetState(; h = SVector{RC.HEIGHT_NC}(VgtkCore.Synthetic.saddle_height.(RC.HEIGHT_NODES))) : RC.TargetState{Float64}()
+    surface = WARP ? RC.TargetState(; h = SVector{RC.HEIGHT_NC}([VgtkCore.Synthetic.saddle_height(𝐛) for 𝐛 in RC.HEIGHT_NODES])) : RC.TargetState{Float64}()   # Core's saddle (metres on the 2 m board)
     board = RC.with_state(board, surface)
     settings = RC.RenderSettings(; n_𝐩 = 2, n_ρ = 3, n_φ = 8, N = 4)
     poses = [lookat_pose(Vec3(0.3cos(k), 0.3sin(k), 1.4 + 0.1k), Vec3(0.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0)) for k in 1:VIEWS]
-    b = RC.𝔟(board); r_SH = RC.sphere_radius(b, [p.t for p in poses])
+    b = RC.VgtkCore.centroid(board); r_SH = RC.sphere_radius(b, [p.t for p in poses])
     xs = range(-0.5, 0.5; length = 4)
     flat = TensorProductVignetting((4, 4), Rect(0, 0, W, H); degree = 2)
     vig = VisualRadiometryToolkitCore.with_control_points(flat, [1 - 0.4 * (x^2 + y^2) for x in xs, y in xs])
@@ -90,7 +89,7 @@ function benchmark_board()
     photos = [RC.render_view(k, camera, poses[k], mat, light, board, settings, masks[k]; backend = cpu) for k in 1:VIEWS]   # the CPU's photographs on every device
     start_light = EnvironmentLight(SphericalHarmonicMap(0.5, 2), b, r_SH)
     # the timed states: a perturbed start on the benchmark's device
-    state(lens_ = lens) = RC.CalibrationState(board, settings, RC.RadiometricCameraModel(lens_, camera.focus, camera.aperture_radius, flat), poses,
+    state(lens_ = lens) = RC.calibration_problem(board, settings, RC.RadiometricCameraModel(lens_, camera.focus, camera.aperture_radius, flat), poses,
                                               RC.Material(; diffuse_weight = 0.7), start_light, photos; masks, backend = BE)
     return (; board, settings, poses, light, mat, camera, masks, photos, state, lens)
 end
@@ -143,7 +142,7 @@ function first_block(problem, blocks)
     vars = NLLSsolver.getvars(r, problem.variables)
     return r, vars, 2^length(vars) - 1
 end
-view_blocks(problem) = (T = only(T for T in keys(problem.problem.costs) if T <: RC.PerViewResidual); get(problem.problem.costs, T))
+view_blocks(problem) = [c for c in problem.blocks if c isa RC.PerViewResidual]
 
 function stages(c)
     k = 1; u, v = W ÷ 2, H ÷ 3
@@ -156,49 +155,57 @@ function stages(c)
     add("render", () -> () -> on_backend ? render(; backend = BE) : render())      # (before render_view took a backend: the CPU's)
     add("pixel", () -> () -> (s = zero(SVector{3, Float64});
                               for i in 1:1000; s += RC.Φ_pixel(u, v, k, c.camera, c.poses[k], c.mat, c.light, c.board, c.settings); end; s))
-    add("flux", () -> (s = c.state(); () -> RC._flux_device(s, k, RC.view_of(s, k), s.camera.vignetting, s.mat, s.light)))
-    add("cost", () -> (s = c.state(); () -> cost(s)[1]))
+    add("flux", () -> (s = c.state(); () -> RC._flux_device(s.f, s.u0, k, RC.view_of(s.u0, k), s.u0.camera.vignetting, s.u0.mat, s.u0.light)))
+    add("cost", () -> (s = c.state(); () -> cost(s.f, s.u0)[1]))
     # closed form
-    add("parts", () -> (s = c.state(); () -> length(RC.all_parts(s))))
-    add("radiometry_normal_equations", () -> (s = c.state(); parts = RC.all_parts(s); () -> RC.radiometry_normal_equations(s, parts)))
-    add("linear_blocks", () -> () -> (s = c.state(); RC.solve_linear_blocks!(s); cost(s)[1]))
-    add("linear_joint", () -> () -> (s = c.state(); RC.solve_linear_blocks!(s; joint = true); cost(s)[1]))
+    add("parts", () -> (s = c.state(); () -> length(RC.all_parts!(s.f, s.u0))))
+    add("radiometry_normal_equations", () -> (s = c.state(); parts = RC.all_parts!(s.f, s.u0); () -> RC.radiometry_normal_equations(s.f, s.u0, parts)))
+    radiometry(s, alg) = VgtkCore.solve(VgtkCore.RefineProblem(RC.RadiometryData(s.f, RC.all_parts!(s.f, s.u0)), s.u0), alg)
+    add("linear_blocks", () -> () -> (s = c.state(); radiometry(s, RC.RadiometryBlockDescent()); cost(s.f, s.u0)[1]))
+    add("linear_joint", () -> () -> (s = c.state(); radiometry(s, RC.JointRadiometry(VgtkCore.LevenbergMarquardt(; damping = VgtkCore.LevenbergDamping()))); cost(s.f, s.u0)[1]))
     # per view
     function view_setup()
-        s = c.state(); problem, _ = RC.build_problem(s; height_degree = HEIGHT_DEGREE)
+        s = c.state(); problem, _ = RC._build_problem(s.f, s.u0; height_degree = HEIGHT_DEGREE)
         r, vars, flags = first_block(problem, view_blocks(problem))
         return s, r, vars, flags
     end
     add("view_jacobian", () -> ((s, r, vars, flags) = view_setup(); () -> (j = RC._view_jacobian(flags, r, vars...); KA.synchronize(BE); sum(abs, j.res))))
     add("view_products", () -> ((s, r, vars, flags) = view_setup(); j = RC._view_jacobian(flags, r, vars...);
-                                () -> RC._gauss_newton_blocks(j.J, j.res, j.T, j.lay, s.run)))
+                                () -> RC._gauss_newton_blocks(j.J, j.res, j.T, j.lay, s.f.run)))
     add("view_normal_equations", () -> ((s, r, vars, flags) = view_setup(); () -> RC._block_normal_equations(flags, r, vars)))
-    add("lm1_view", () -> () -> (s = c.state(); RC.run_lm!(s; maxiters = 1, height_degree = HEIGHT_DEGREE); cost(s)[1]))
-    add("lm3_view", () -> () -> (s = c.state(); RC.run_lm!(s; maxiters = 3, height_degree = HEIGHT_DEGREE); cost(s)[1]))
+    add("lm1_view", () -> () -> (s = c.state(); RC._lm_views!(s.f, s.u0; stops = RC._calibration_stops(; max_iter = 1), damping = VgtkCore.LevenbergDamping(), height_degree = HEIGHT_DEGREE); cost(s.f, s.u0)[1]))
+    add("lm3_view", () -> () -> (s = c.state(); RC._lm_views!(s.f, s.u0; stops = RC._calibration_stops(; max_iter = 3), damping = VgtkCore.LevenbergDamping(), height_degree = HEIGHT_DEGREE); cost(s.f, s.u0)[1]))
     # per tile
     grid = Ref{Any}(nothing)
-    grid_state() = (grid[] === nothing && (grid[] = RC.grid_model(c.lens, GRID...)); c.state(grid[]))
+    function grid_state()               # the fixture's grid start: a non-converged regression would time another lattice, so it is refused
+        if grid[] === nothing
+            r = VgtkCore.solve(VgtkCore.EstimationProblem(VgtkCore.SplineLens, c.lens), RC.GridStart(; lattice = RC.ImageLattice(GRID...)))
+            VgtkCore.successful_retcode(r) || error("benchmark: the grid start's regression ended $(r.retcode) ($(r.stop_rule))")
+            grid[] = r.u
+        end
+        return c.state(grid[])
+    end
     add("tile_normal_equations", () -> begin
-        s = grid_state(); problem, idx = RC.build_problem_grid(s; height_degree = HEIGHT_DEGREE)
+        s = grid_state(); problem, idx = RC._build_problem_grid(s.f, s.u0; height_degree = HEIGHT_DEGREE)
         tiles = [t for t in RC.tile_costs(problem) if t.k == k]
         flags = 2^10 - 1
-        () -> RC._with_registered(s, problem, idx) do
+        () -> RC._with_registered(s.f, s.u0, problem, idx) do
             sum(t -> RC._block_normal_equations(flags, t, NLLSsolver.getvars(t, problem.variables))[1], tiles)
         end
     end)
     add("tile_rows_products", () -> begin           # the same tiles again within one registration: the view's batch is its memoized one
-        s = grid_state(); problem, idx = RC.build_problem_grid(s; height_degree = HEIGHT_DEGREE)
+        s = grid_state(); problem, idx = RC._build_problem_grid(s.f, s.u0; height_degree = HEIGHT_DEGREE)
         tiles = [t for t in RC.tile_costs(problem) if t.k == k]
         flags = 2^10 - 1
         sweep() = sum(t -> RC._block_normal_equations(flags, t, NLLSsolver.getvars(t, problem.variables))[1], tiles)
-        () -> RC._with_registered(s, problem, idx) do
+        () -> RC._with_registered(s.f, s.u0, problem, idx) do
             sweep()
             t0 = time_ns(); x = sweep(); Span(x + length(tiles), (time_ns() - t0) / 1e9)   # (not `v`: that rebound the pixel's v, boxed it in every stage, 4.4 kB a Φ_pixel call)
         end
     end)
-    add("lm1_grid", () -> () -> (s = grid_state(); RC.run_lm_grid!(s; maxiters = 1, height_degree = HEIGHT_DEGREE); cost(s)[1]))
+    add("lm1_grid", () -> () -> (s = grid_state(); RC._lm_tiles!(s.f, s.u0; stops = RC._calibration_stops(; max_iter = 1), damping = VgtkCore.LevenbergDamping(), height_degree = HEIGHT_DEGREE); cost(s.f, s.u0)[1]))
     # the whole
-    add("calibration", () -> () -> (s = c.state(); RC.solve_linear_blocks!(s; joint = true); RC.run_lm!(s; maxiters = 3, height_degree = HEIGHT_DEGREE); cost(s)[1]))
+    add("calibration", () -> () -> (s = c.state(); radiometry(s, RC.JointRadiometry(VgtkCore.LevenbergMarquardt(; damping = VgtkCore.LevenbergDamping()))); RC._lm_views!(s.f, s.u0; stops = RC._calibration_stops(; max_iter = 3), damping = VgtkCore.LevenbergDamping(), height_degree = HEIGHT_DEGREE); cost(s.f, s.u0)[1]))
     return list
 end
 
@@ -214,9 +221,9 @@ function inferred_types(c)
         "_FluxAt(id)" => inferred(flux, UInt32(1)),
         "render_view" => inferred(RC.render_view, k, c.camera, c.poses[k], c.mat, c.light, c.board, c.settings, c.masks[k]),
         "world_ray" => inferred(RC.world_ray, c.camera, c.poses[k], SVector(1.0, 1.0), SVector(0.0, 0.0, 0.0)),
-        "CalibrationState" => (; type = string(typeof(s)), concrete = isconcretetype(typeof(s))),
+        "calibration data" => (; type = string(typeof(s)), concrete = isconcretetype(typeof(s))),
         "cost(state)" => inferred(cost, s),
-        "all_parts(state)" => inferred(RC.all_parts, s),
+        "all_parts!(state)" => inferred(RC.all_parts!, s),
         "view_of(state, k)" => inferred(RC.view_of, s, k),
         "isbits(camera)" => (; type = string(isbitstype(typeof(c.camera))), concrete = isbitstype(typeof(c.camera))),
         "isbits(View)" => (; type = string(isbitstype(typeof(view))), concrete = isbitstype(typeof(view))),

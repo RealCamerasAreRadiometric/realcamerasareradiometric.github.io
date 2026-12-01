@@ -23,12 +23,12 @@ compute in Float32, so the checks below hold to Float32's precision on either de
 ```@example tutorial
 using CUDA                                      # the GPU, when there is one: RadiometricCamera's default device
 using RadiometricCamera, VisualGeometryToolkitCore, VisualRadiometryToolkitCore
-using VisualGeometryToolkitCore: cost   # Core's public `cost` (not exported): ½ Σ‖Φ − ϕ‖² of the state, here
-using VisualRadiometryToolkitCore: Focus, Material, with_vignetting, 𝔟   # the generic radiometric layer: the focus surface, the material, a camera's parts, the board's centre
-using RadiometricCamera: RenderSettings, compute_mask, render_view, solve_linear_blocks!, sphere_radius
+using VisualGeometryToolkitCore: cost, centroid   # Core's public `cost` (not exported): ½ Σ‖Φ − ϕ‖² of the state, here; a shape's `centroid`: the board's centre
+using VisualRadiometryToolkitCore: Focus, Material, with_vignetting, with_facing   # the generic radiometric layer: the focus surface, the material, a camera's parts, the board's centre
+using RadiometricCamera: RenderSettings, compute_mask, render_view, all_parts!, RadiometryData, JointRadiometry, sphere_radius
 
 texture = [Float64(isodd(fld(i - 1, 32) + fld(j - 1, 32))) for i in 1:256, j in 1:256, c in 1:3]
-board = TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], texture; facing = [0.0, 0.0, 1.5])
+board = with_facing(TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], texture), [0.0, 0.0, 1.5])
 sz = Size2(320, 240)                              # the image, in pixels
 K = CameraCalibrationMat(412.0, sz)
 geometric = BoundedCamera(CameraModel(K; lens = Lens(DoubleSphere(0.25, 0.4))), sz)
@@ -47,12 +47,12 @@ The camera takes two photographs, from two poses (camera → world, metres) arou
 ```@example tutorial
 # lookat_pose(camera centre, the point it looks at — the board's centre, the world's up direction, which fixes the roll)
 poses = [lookat_pose(Vec3(0.3cos(k), 0.3sin(k), 1.4 + 0.1k), Vec3(0.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0)) for k in 1:2]
-b = 𝔟(board)
+b = centroid(board)
 r_SH = sphere_radius(b, [p.t for p in poses])
 nothing # hide
 ```
 
-The lighting lives on the sphere around the board's centre 𝔟 of radius `r_SH`, which [`sphere_radius`](@ref) chooses to hold
+The lighting lives on the sphere around the board's centre (Core's `centroid`, the paper's 𝔟) of radius `r_SH`, which [`sphere_radius`](@ref) chooses to hold
 every camera centre (the pipeline's `sphere_radius(board, centres)` also every corner of the page, so that no light ray from the
 board misses the sphere).
 
@@ -79,34 +79,37 @@ size(photos[1])
 
 ## Calibrating the radiometry
 
-A [`CalibrationState`](@ref) holds one camera, the poses of its photographs, the lighting, the material and the photographs ϕ.
-Here the geometry is known: the state starts from the true camera with a flat vignetting (`with_vignetting`), a grey
+A calibration is a refinement problem, `RefineProblem(f, u0)` ([`calibration_problem`](@ref)): its data `f` (a
+[`CalibrationData`](@ref): the board, the photographs ϕ and their masks) and its parameters `u0` (a
+[`CalibrationParameters`](@ref): one camera, the poses of its photographs, the lighting and the material).
+Here the geometry is known: the parameters start from the true camera with a flat vignetting (`with_vignetting`), a grey
 lighting and the wrong weight μ = 0.7; Core's `cost` is ½ Σ‖Φ − ϕ‖² and the relative RMS residual.
 
 ```@example tutorial
 camera_start = with_vignetting(camera_true, TensorProductVignetting((4, 4), Rect(extent(geometric)); degree = 2))   # V ≡ 1
-s = CalibrationState(board, settings, camera_start, poses, Material(; diffuse_weight = 0.7), EnvironmentLight(SphericalHarmonicMap(0.5, 2), b, r_SH), photos;
-                     masks)
-cost(s)
+(; f, u0) = calibration_problem(board, settings, camera_start, poses, Material(; diffuse_weight = 0.7), EnvironmentLight(SphericalHarmonicMap(0.5, 2), b, r_SH), photos;
+                                masks)
+cost(f, u0)
 ```
 
 The flux is linear in the lighting `Θ_l` with the vignetting held, linear in the vignetting `Θ_v` with the lighting held
 (bilinear in the two together) and affine in μ, so each block alone has a closed-form solve. Block by block, the solves creep
-along the coupling of `Θ_l` and `Θ_v`; [`solve_linear_blocks!`](@ref) with `joint = true` solves the three together instead (the
-pixel quadratures run once, into [`PixelParts`](@ref); then [`solve_radiometry_gn!`](@ref), a Levenberg–Marquardt on those
-parts) and reproduces the photographs exactly:
+along the coupling of `Θ_l` and `Θ_v`; [`JointRadiometry`](@ref) solves the three together instead — VisualGeometryToolkitCore's
+refine of the [`RadiometryBlocks`](@ref) from the parameters on the data and their parts ([`RadiometryData`](@ref): the pixel quadratures run once, [`all_parts!`](@ref): every
+[`PixelParts`](@ref)), the Levenberg–Marquardt given on those parts (here at Levenberg's λ·I, a
+[`RadiometricRefinement`](@ref)'s default optimizer). It writes the blocks into the parameters and reproduces the photographs exactly:
 
 ```@example tutorial
-solve_linear_blocks!(s; joint = true)
-cost(s)[2] < 1e-4, isapprox(s.mat.diffuse_weight, 0.4; rtol = 1e-4)   # Float32's precision on a GPU (the CPU's Float64 reaches ~1e-12)
+r = solve(RefineProblem(RadiometryData(f, all_parts!(f, u0)), u0), JointRadiometry(VisualGeometryToolkitCore.LevenbergMarquardt(; damping = VisualGeometryToolkitCore.LevenbergDamping())))
+successful_retcode(r), cost(f, u0)[2] < 1e-4, isapprox(u0.mat.diffuse_weight, 0.4; rtol = 1e-4)   # Float32's precision on a GPU (the CPU's Float64 reaches ~1e-12)
 ```
 
-The vignetting and the lighting come back up to their common gauge: the state pins V = 1 at the sensor's centre, and the
+The vignetting and the lighting come back up to their common gauge: the parameters pin V = 1 at the sensor's centre, and the
 lighting absorbs the true field's value there.
 
 ## Next
 
 The geometric blocks — the poses `Θ_e`, the lens `Θ_d`, the focus `Θ_f` and the aperture radius r — enter the flux nonlinearly.
-[`run_lm!`](@ref) refines them jointly with the radiometry by Levenberg–Marquardt with pathwise Jacobians, and
-[`run_lm_grid!`](@ref) does so for the generic grid model, tile by tile. [Calibrate a camera](calibrating.md) does this on
-real sessions; [The radiometric camera model](model.md) states the model these blocks belong to.
+The calibration, [`RadiometricCalibration`](@ref) (VisualGeometryToolkitCore's `solve`), refines them jointly with the radiometry
+by Levenberg–Marquardt with pathwise Jacobians — per view in a parametric camera's own parameters, tile by tile for the generic grid
+model. [Calibrate a camera](calibrating.md) does this on real sessions; [The radiometric camera model](model.md) states the model these blocks belong to.

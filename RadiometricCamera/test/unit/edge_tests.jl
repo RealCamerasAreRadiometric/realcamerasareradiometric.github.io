@@ -3,8 +3,8 @@
 
 # The distance-map board, the two-view scene and its targets both items use.
 @testsetup module EdgeScene
-    using RadiometricCamera: TargetState, compute_mask, Focus, FocusSpline, grid_model, Material, TexturedTarget, render_all,
-                             RenderSettings, sphere_radius, with_sdf, with_state, 𝔟
+    using RadiometricCamera: TargetState, compute_mask, Focus, FocusSpline, _image_start, Material, TexturedTarget, render_all,
+                             RenderSettings, sphere_radius, with_sdf, with_state
     using RadiometricCamera, StaticArrays, LinearAlgebra, ForwardDiff
     using VisualGeometryToolkitCore: exp_so3
     using VisualRadiometryToolkitCore: TensorProductVignetting, with_control_points, EnvironmentLight, SphericalHarmonicMap
@@ -35,18 +35,18 @@
         return out
     end
     sdf_e = sdf_rects(rects_e, 160, 160, page_e)
-    board_e0 = TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], ones(16, 16, 3); facing = [0.0, 0.0, 1.5])
+    board_e0 = RadiometricCamera.with_facing(TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], ones(16, 16, 3)), [0.0, 0.0, 1.5])
     board_e = with_sdf(board_e0, sdf_e, page_e)
     # ---------------------------------------------------------------------------------------------------------------
     # 3. a two-view scene on the distance-map board and its render
     We = He = 32
     board_e = board_e
-    glens_e = grid_model(cam(VgtkCore.Lens(VgtkCore.DoubleSphere(0.25, 0.4)), 41.216, (16.32, 15.36), We, He), 10, 10)
+    glens_e = _image_start(cam(VgtkCore.Lens(VgtkCore.DoubleSphere(0.25, 0.4)), 41.216, (16.32, 15.36), We, He), (10, 10)).camera
     focus_e = Focus(FocusSpline(VgtkCore.grid_nodes(3, VgtkCore.Rect(0, 0, We, He))), [1 / (1.5 + 0.1 * sin(3i)) for i in 1:9])
     poses_e = [VgtkCore.EuclideanMap(SMatrix{3, 3}(exp_so3(SVector(π, 0.0, 0.0)) * exp_so3(SVector(0.15 * cos(k), 0.12 * sin(k), 0.1 * k))), SVector{3}(SVector(0.2 * cos(k), 0.2 * sin(k), 1.2 + 0.1 * k)); check = false) for k in 1:2]
     vig_e = let v = TensorProductVignetting((4, 4), VgtkCore.Rect(0, 0, We, He); degree = 2); gr = range(-0.5, 0.5, length = 4); with_control_points(v, [1.0 - 0.3 * (gr[i]^2 + gr[j]^2) for i in 1:4, j in 1:4]) end
     camera_e = RadiometricCameraModel(glens_e, focus_e, 0.0386, vig_e)
-    b_e = 𝔟(board_e); a_e = zeros(3, 9); a_e[:, 1] .= (2.0, 1.9, 1.8); a_e[:, 3] .= (0.4, 0.3, 0.2)
+    b_e = VgtkCore.centroid(board_e); a_e = zeros(3, 9); a_e[:, 1] .= (2.0, 1.9, 1.8); a_e[:, 3] .= (0.4, 0.3, 0.2)
     light_e = EnvironmentLight(SphericalHarmonicMap(a_e, 2), b_e, sphere_radius(b_e, [p.t for p in poses_e]))
     st_e = RenderSettings(; n_𝐩 = 2, n_ρ = 2, n_φ = 6, N = 4)
     masks_e = [compute_mask(camera_e, p, board_e, st_e; δ = 0.02, backend = RadiometricCamera.KernelAbstractions.CPU()) for p in poses_e]
@@ -54,15 +54,15 @@
     mat_e = Material(; roughness_ink = 0.12, roughness_paper = 0.35, refractive_index_ink = 1.65, refractive_index_paper = 1.33, diffuse_weight = 0.6)
     # the print's edge parameters (δ, σ_print) are the scene's surface parameters
     board_edge(e) = RadiometricCamera.with_state(board_e, TargetState(edge = e))
-    edge_state(e, targets; kw...) = CalibrationState(board_edge(e), st_e, camera_e, poses_e, mat_e, light_e, targets; masks = masks_e, kw...)
+    edge_state(e, targets; kw...) = calibration_problem(board_edge(e), st_e, camera_e, poses_e, mat_e, light_e, targets; masks = masks_e, kw...)
     blank_e = [zeros(He, We, 3) for _ in 1:2]
-    targets_e = render_all(edge_state(edge_true, blank_e))
+    targets_e = let p = edge_state(edge_true, blank_e); render_all(p.f, p.u0) end
     edge_s = SVector(0.3, 3.0)
 end
 
 @testitem "printed edge (distance map)" setup = [RCFixtures, EdgeScene] begin
-    using RadiometricCamera: board_surface, TargetState, build_problem_grid, cost, EDGE_NC, height_on, TexturedTarget, render_all,
-                             run_lm_grid!, with_edge, with_h
+    using RadiometricCamera: board_surface, TargetState, _build_problem_grid, cost, EDGE_NC, height_on, TexturedTarget, render_all,
+                             _lm_tiles!, with_edge, with_h
     using VisualRadiometryToolkitCore: edge_albedo, has_sdf
     import VisualGeometryToolkitCore as VgtkCore
     using StaticArrays, LinearAlgebra, Statistics, ForwardDiff
@@ -73,7 +73,7 @@ end
     @test board_e.sdf == sdf_e                                                                      # the distance map as given
     @test VgtkCore.convert_eltype(Float32, board_e).sdf isa Matrix{Float32} && VgtkCore.convert_eltype(Float32, board_e).page_mm == SVector{2, Float32}(200, 200)
     @test_throws ArgumentError TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], ones(4, 4, 3); sdf = sdf_e)
-    @test VrtkCore.printed_albedo(VrtkCore.with_state(board_e0, TargetState()), SVector(0.3, 0.4)) == VrtkCore.ρ_c(board_e0, SVector(0.3, 0.4))
+    @test VrtkCore.printed_albedo(VrtkCore.with_state(board_e0, TargetState()), SVector(0.3, 0.4)) == VrtkCore.albedo(board_e0, SVector(0.3, 0.4))
 
     # the profile across the left edge of the square (12.5…37.5 mm)²: paper at x < 12.5 (d = 12.5 − x), at mid-height y = 25 mm
     m_e = TargetState(edge = SVector(0.4, 0.3))
@@ -94,31 +94,31 @@ end
     z = (0.4 - (12.5 - xg)) / σp
     @test ForwardDiff.partials(ρd[1], 1) ≈ -exp(-z^2 / 2) / sqrt(2π) / σp * 200 rtol = 1e-5   # (the approximation's derivative, ≈ φ to 1e-6)
 
-    r_thin = render_all(edge_state(SVector(1.6, 3.0), blank_e))
+    r_thin = let p = edge_state(SVector(1.6, 3.0), blank_e); render_all(p.f, p.u0) end
     @test all(isfinite, targets_e[1]) && sum(r_thin[1]) < sum(targets_e[1])        # more ink spread → darker
     @test maximum(abs, r_thin[1] .- targets_e[1]) > 0.02 * maximum(targets_e[1])
 
     # ---------------------------------------------------------------------------------------------------------------
     # 4. the tile problem on the distance-map board: the printed edge is no parameter of it (the material block: Θ_m and μ)
     s_e = edge_state(edge_s, targets_e)
-    prob_e, idx_e = build_problem_grid(s_e; patch = (5, 5))
+    prob_e, idx_e = _build_problem_grid(s_e.f, s_e.u0; patch = (5, 5))
     tiles_e = RC.tile_costs(prob_e)
     r_e = tiles_e[argmax([length(t.pix) for t in tiles_e])]
     vars_e = collect(RC.NLLSsolver.getvars(r_e, prob_e.variables))
     @test RC.NLLSsolver.nvars(vars_e[8]) == 9 && !any(n -> isdefined(RC, n), (:EDGE_NFREE, :n_fd, :n_edge, :EDGE_FD_H_MM))
-    @test_throws MethodError build_problem_grid(s_e; patch = (5, 5), edge_block = true)   # no such keyword
-    @test_throws ArgumentError build_problem_grid(s_e; patch = (5, 5), fixed = (:edge,))  # nothing of that name to hold
+    @test_throws MethodError _build_problem_grid(s_e.f, s_e.u0; patch = (5, 5), edge_block = true)   # no such keyword
+    @test_throws ArgumentError _build_problem_grid(s_e.f, s_e.u0; patch = (5, 5), fixed = (:edge,))  # nothing of that name to hold
     res_e, J_e = RC.NLLSsolver.computeresjac(RC.static(1023), r_e, vars_e...)
     @test size(J_e) == (3 * length(r_e.pix), 6 + 200 + 9 + 1 + 9 + 15 + 27)   # 15 vignetting columns (the hard pin)
     @test res_e ≈ RC.NLLSsolver.computeresidual(r_e, vars_e...) atol = 1e-10
-    fde(j, u) = (RC.NLLSsolver.computeresidual(r_e, updated_vars(vars_e, j, u)...) - RC.NLLSsolver.computeresidual(r_e, updated_vars(vars_e, j, -u)...)) / (2 * norm(u))
+    fde(j, u) = central_difference(r_e, vars_e, j, u)
     # a NaN step (a singular solve's, here of μ) marks the block invalid: every residual of the block is NaN, and so is the problem's
     # cost, which NLLSsolver's LM rejects (a trial is accepted only when its cost is ≤ the best) instead of the refinement aborting
     @test RC.is_valid(vars_e[8]) && !RC.is_valid(RC.NLLSsolver.update(vars_e[8], unit_increment(9, 9, NaN)))
     @test all(isnan, RC.NLLSsolver.computeresidual(r_e, updated_vars(vars_e, 8, unit_increment(9, 9, NaN))...))
     let vars = copy(prob_e.variables)
         vars[idx_e.material] = RC.NLLSsolver.update(vars[idx_e.material], unit_increment(9, 9, NaN))
-        @test isnan(RC.NLLSsolver.cost(vars, prob_e.problem.costs))
+        @test any(c -> any(isnan, RC.NLLSsolver.computeresidual(c, RC.NLLSsolver.getvars(c, vars)...)), prob_e.blocks)
     end
     for j in 1:6                                                           # pose columns (AD through the distance map) vs central differences
         fd = fde(1, unit_increment(6, j, 1e-7))
@@ -135,13 +135,13 @@ end
     # ---------------------------------------------------------------------------------------------------------------
     # 5. a refinement leaves the printed edge where it is: the material free, two iterations, δ and σ_print as given
     s_r = edge_state(edge_s, targets_e)
-    c0e = cost(s_r)[1]
-    run_lm_grid!(s_r; patch = (5, 5), maxiters = 2, fixed = (:poses, :grid, :focus, :aperture, :vignetting, :lighting))
-    @test cost(s_r)[1] <= c0e && board_surface(s_r).edge == edge_s
+    c0e = cost(s_r.f, s_r.u0)[1]
+    _lm_tiles!(s_r.f, s_r.u0; stops = RC._calibration_stops(; max_iter = 2), damping = VgtkCore.LevenbergDamping(), patch = (5, 5), fixed = (:poses, :grid, :focus, :aperture, :vignetting, :lighting))
+    @test cost(s_r.f, s_r.u0)[1] <= c0e && board_surface(s_r.u0).edge == edge_s
 end
 
 @testitem "printed edge (distance map) (GPU)" tags = [:gpu] setup = [RCFixtures, RCGPU, EdgeScene] begin
-    using RadiometricCamera: build_problem_grid
+    using RadiometricCamera: _build_problem_grid
     using StaticArrays, LinearAlgebra, Statistics, ForwardDiff
     using VisualGeometryToolkitCore: exp_so3
     import CUDA
@@ -151,11 +151,11 @@ end
     require_gpu()                                  # errors with the reason when the GPU the runner chose is not usable here
     if RC_GPU_TESTS
         s_g = edge_state(edge_s, targets_e; backend = CUDA.CUDABackend())
-        prob_g, idx_g = build_problem_grid(s_g; patch = (5, 5))
+        prob_g, idx_g = _build_problem_grid(s_g.f, s_g.u0; patch = (5, 5))
         tiles_g = RC.tile_costs(prob_g)
         rg = tiles_g[argmax([length(t.pix) for t in tiles_g])]
         s_c = edge_state(edge_s, targets_e)
-        prob_c, _ = build_problem_grid(s_c; patch = (5, 5))
+        prob_c, _ = _build_problem_grid(s_c.f, s_c.u0; patch = (5, 5))
         tiles_c = RC.tile_costs(prob_c)
         rc = tiles_c[findfirst(t -> t.k == rg.k && t.P0 == rg.P0 && length(t.pix) == length(rg.pix), tiles_c)]
         varsg = RC.NLLSsolver.getvars(rg, prob_g.variables)
@@ -168,9 +168,9 @@ end
         for j in 1:6
             @test norm(Jc[:, j] .- Jg[:, j]) / norm(Jc[:, j]) < 2e-3
         end
-        RC._register_grid_problem!(s_g, prob_g, idx_g)
+        RC._register_grid_problem!(s_g.f, s_g.u0, prob_g, idx_g)
         rjg_b, Jg_b = RC.NLLSsolver.computeresjac(RC.static(1023), rg, varsg...)
         @test device_parity(rjg_b, rjg) && device_parity(Jg_b, Jg)
-        RC._unregister_grid_problem!(s_g)
+        RC._unregister_grid_problem!(s_g.f)
     end
 end

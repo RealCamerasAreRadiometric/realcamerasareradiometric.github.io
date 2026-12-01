@@ -35,7 +35,7 @@
         @test p.name == "convergence" && p.output == CONVERGENCE_RECORD_FILE
         rc = convergence_refinements(cfg); cc = convergence_chrome(cfg, "ag10fe_spline_warped")
         up = p.record["upstream"]
-        @test up["refine"] == refine_product(rc, "ag10fe_spline_warped").key && up["index"] == index_product(cc).key
+        @test up["refine"] == refinement_product(rc, "ag10fe_spline_warped").key && up["index"] == index_product(cc).key
         @test p.record["chrome"]["holdout"] == "on" && !any(k -> haskey(p.record["chrome"], k), ("models", "bootstrap", "comparisons"))   # keyed by what it reads
         @test convergence_figure_product(cfg, "ag10fe_spline_warped").record["upstream"]["convergence"] == p.key
         @test p.key != convergence_product(cfg, "si30_spline_warped").key
@@ -106,19 +106,20 @@ end
     include(joinpath(rct, "fixture_board.jl")); include(joinpath(rct, "fixture_camera.jl"))   # RadiometricCamera's test scene (its checkpoint item's)
 
     tex = fixture_board()
-    board = RC.TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], tex; facing = [0.0, 0.0, 1.5])
+    board = VrtkCore.with_facing(VrtkCore.TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], tex), [0.0, 0.0, 1.5])
     W = H = 24
-    glens = RC.grid_model(cam(VgtkCore.Lens(VgtkCore.DoubleSphere(0.25, 0.4)), 30.912, (12.24, 11.52), W, H), 10, 10)
+    glens = VgtkCore.solve(VgtkCore.EstimationProblem(VgtkCore.SplineLens, cam(VgtkCore.Lens(VgtkCore.DoubleSphere(0.25, 0.4)), 30.912, (12.24, 11.52), W, H)),
+                           RC.GridStart(; lattice = RC.ImageLattice(10, 10))).u
     poses = [VgtkCore.EuclideanMap(SMatrix{3, 3}(exp_so3(SVector(π, 0.0, 0.0)) * exp_so3(SVector(0.15 * cos(k), 0.12 * sin(k), 0.1 * k))),
                                    SVector{3}(SVector(0.3 * cos(k), 0.3 * sin(k), 1.4 + 0.1 * k)); check = false) for k in 1:2]
-    focus = RC.Focus(RC.FocusSpline(VgtkCore.grid_nodes(3, VgtkCore.Rect(0, 0, W, H))), fill(1 / 1.5, 9))
+    focus = VrtkCore.Focus(VrtkCore.FocusSpline(VgtkCore.grid_nodes(3, VgtkCore.Rect(0, 0, W, H))), fill(1 / 1.5, 9))
     vig = RC.gauge_center_value(VrtkCore.TensorProductVignetting((4, 4), VgtkCore.Rect(0, 0, W, H); degree = 2))
     camera = RC.RadiometricCameraModel(glens, focus, 0.0386, vig)
-    b = RC.𝔟(board); a = zeros(3, 9); a[:, 1] .= (2.0, 1.9, 1.8)
+    b = VgtkCore.centroid(board); a = zeros(3, 9); a[:, 1] .= (2.0, 1.9, 1.8)
     light = EnvironmentLight(SphericalHarmonicMap(a, 2), b, RC.sphere_radius(b, [p.t for p in poses]))
-    mat = RC.Material(; roughness_ink = 0.12, roughness_paper = 0.35, refractive_index_ink = 1.65, refractive_index_paper = 1.33, diffuse_weight = 0.4)
+    mat = VrtkCore.Material(; roughness_ink = 0.12, roughness_paper = 0.35, refractive_index_ink = 1.65, refractive_index_paper = 1.33, diffuse_weight = 0.4)
     rs = RC.RenderSettings(; n_𝐩 = 2, n_ρ = 2, n_φ = 6, N = 4)
-    masks = [RC.compute_mask(camera, p, board, rs; δ = 0.02, backend = RC.KernelAbstractions.CPU()) for p in poses]
+    masks = [RC.compute_mask(camera, p, board, rs; δ = 0.02, backend = VgtkCore.KA.CPU()) for p in poses]
     imgs = [RC.render_view(k, camera, poses[k], mat, light, board, rs, masks[k]) for k in 1:2]
     # the detections: board points seen through the start camera, each image point moved by a fixed sub-pixel offset (a detector's
     # bias), so the start's bearing error is not zero
@@ -130,19 +131,18 @@ end
             PNGFiles.save(photos[k], [RGB{N0f16}(clamp.(imgs[k][i, j, :], 0, 1)...) for i in 1:H, j in 1:W])
         end
         out = joinpath(dir, "out"); sdir = joinpath(dir, "start")
-        opts = RC.pipeline_options(Dict("io" => Dict("out" => out, "checkpoint_each" => "on", "channel" => "RGB"),
+        run, settings, alg, stops = RC.read_calibration(Dict("io" => Dict("out" => out, "checkpoint_each" => "on", "channel" => "RGB"),
                                         "lm" => Dict("max_iter" => 2), "masks" => Dict("samples_per_view" => 10^9, "seed" => 1),
                                         "rendering" => Dict("N" => 4, "n_rho" => 2, "n_phi" => 6, "n_p" => 2)))
         obs = [detections(k) for k in 1:2]
         @test all(o -> length(o) > 20, obs)
         # the start's initialization region: the whole 24 × 24 image (a stored grid start is defined on its region; every detection inside)
         g = RC.StartGeometry(glens, poses, obs, board; names = basename.(photos), init_region = VgtkCore.Rect2{Float64}(0, 0, W, H))
-        so = RC.start_options(opts)
-        s = RC.start_calibration(g, photos; options = RC.pipeline_options(merge(RC.config_dict(so), Dict("io" => merge(RC.config_dict(so)["io"], Dict("out" => out))))),
-                                 device = RC.KernelAbstractions.CPU())
-        RC.save_start(sdir, s, s.start, so)                              # the start record: iteration 0
-        fit = RC.refine_calibration!(s; options = opts)
-        n = VgtkCore.iterations(fit)
+        so = RC.start_options(run, settings)
+        s = VgtkCore.init(VgtkCore.EstimationProblem(RC.CalibrationEstimate, RC.CalibrationPhotographs(g, photos; run, settings, device = VgtkCore.KA.CPU())), alg).cache.prob   # the start (its data's start options)
+        RC.save_calibration_start(sdir, s.f, s.u0; run)                                        # the start record: iteration 0
+        fit = VgtkCore.solve(s, alg.refinement; stops, callback = RC.calibration_checkpoints(s, run))   # the refinement, its checkpoints the run's callback
+        n = fit.stats.nsteps
         @test n == 2
         its = convergence_iterations(out, 1)
         series = bearing_series(sdir, out, its; geometry = g)

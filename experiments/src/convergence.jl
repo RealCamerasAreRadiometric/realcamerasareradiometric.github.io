@@ -60,7 +60,7 @@ function load_convergence_config(path::AbstractString)
         rt = get(rc["cases"], n, nothing)
         rt === nothing && throw(ArgumentError("$where: no case $n in $(c["upstream"]["radiometric_refinement"])"))
         rt["kind"] == "grid" || throw(ArgumentError("$where: the case writes a $(rt["kind"]) model; the iterations are scored as grid cameras"))
-        RadiometricCamera.pipeline_options(rt["pipeline"]).io.checkpoint_each ||
+        first(RadiometricCamera.pipeline_options(rt["pipeline"])).io.checkpoint_each ||
             throw(ArgumentError("$where: the refinement does not checkpoint every iteration (its [pipeline.io] checkpoint_each): no iteration to read"))
         cc = convergence_chrome(c, n)
         any(m -> get(m, "case", "") == n, cc["evaluate"]["models"]) ||
@@ -98,7 +98,7 @@ the chrome set's detect and index, its image region).
 """
 function convergence_product(cfg::AbstractDict, case::AbstractString)
     rc = convergence_refinements(cfg); cc = convergence_chrome(cfg, case)
-    up = Dict{String, Any}("refine" => refine_product(rc, case).key, "start" => start_product(rc, case).key,
+    up = Dict{String, Any}("refine" => refinement_product(rc, case).key, "start" => start_product(rc, case).key,
                            "detect" => detect_product(cc).key, "index" => index_product(cc).key)
     n = lens_coverage_name(cc["evaluate"]["lens_coverage"])
     n === nothing || (up["image_region"] = image_region_product(cc, n).key)
@@ -130,7 +130,7 @@ camera against its target point's under the state's poses), and the number of de
 function bearing_divergence(g, st)
     b = rad2deg.(RadiometricCamera.state_bearings(g, st))
     isempty(b) && throw(ArgumentError("bearing_divergence: the state's camera images none of the detections"))
-    s = residual_summary(b)                                              # THE project's summary of a residual vector (its p95 the 0.95 quantile)
+    s = residual_statistics(b)                                              # THE project's summary of a residual vector (its p95 the 0.95 quantile)
     return (; median_deg = s.median_px, p95_deg = s.p95_px, n = s.n)    # (its `_px` names; here degrees)
 end
 
@@ -156,7 +156,7 @@ data_root(), where the options' relative inputs are; `geometry` given: that one)
 """
 function bearing_series(start_dir::AbstractString, refine_dir::AbstractString, iterations::AbstractVector{<:Integer}; geometry = nothing)
     start = RadiometricCamera.load_refinement_start(start_dir)
-    g = geometry === nothing ? cd(() -> RadiometricCamera.start_geometry(start.options; record = start), data_root()) : geometry
+    g = geometry === nothing ? cd(() -> RadiometricCamera.start_geometry(start.options...; record = start), data_root()) : geometry
     return map(iterations) do i
         f = i == 0 ? joinpath(start_dir, "state.json") : joinpath(refine_dir, "state_it$i.json")
         (; iteration = Int(i), bearing_divergence(g, RadiometricCamera.load_state(f))..., rel_rms = i == 0 ? start.costs.linear[2] : state_rel_rms(f))
@@ -231,7 +231,7 @@ into `chrome/` of the product (eval_it<N>.json, summary.tsv: the scorer's own re
 function run_convergence(cfg::AbstractDict, case::AbstractString; driver::AbstractString, config_path::AbstractString)
     rc = convergence_refinements(cfg); cc = convergence_chrome(cfg, case); cpath = convergence_chrome_path(cfg, case)
     produce(convergence_product(cfg, case); product_records(driver, config_path)...) do dir
-        rp = refine_product(rc, case); sp = start_product(rc, case)
+        rp = refinement_product(rc, case); sp = start_product(rc, case)
         rdir = refinement_upstream(rc, cfg["upstream"]["radiometric_refinement"], case, "refine", "the refinement of case $case")
         sdir = refinement_upstream(rc, cfg["upstream"]["radiometric_refinement"], case, "start", "the start of case $case")
         chrome_upstream(cc, cpath, "index", "the chrome index of $(cfg["cases"][case]["chrome"])")
@@ -338,7 +338,7 @@ port of T. Harder's convergence/tools/per_detection_values.jl and rms_figure.py'
 function detection_reprojection_series(start_dir::AbstractString, refine_dir::AbstractString, iterations::AbstractVector{<:Integer})
     RC_ = RadiometricCamera
     start = RC_.load_refinement_start(start_dir)
-    g = cd(() -> RC_.start_geometry(start.options; record = start), data_root())
+    g = cd(() -> RC_.start_geometry(start.options...; record = start), data_root())
     nd = sum(length, g.observations)
     D = fill(NaN, nd, length(iterations))
     for (m, it) in enumerate(iterations)
@@ -388,7 +388,7 @@ panel, the convergence record's key and the refinement's and its start's (the de
 """
 function convergence_panels_product(cfg::AbstractDict)
     rc = convergence_refinements(cfg); p = cfg["panels"]
-    up = Dict{String, Any}(s => Dict("convergence" => convergence_product(cfg, s).key, "refine" => refine_product(rc, s).key,
+    up = Dict{String, Any}(s => Dict("convergence" => convergence_product(cfg, s).key, "refine" => refinement_product(rc, s).key,
                                      "start" => start_product(rc, s).key) for s in (p["left"], p["right"]))
     return driver_product("panels", Dict{String, Any}("experiment" => cfg["experiment"], "panels" => p, "upstream" => up);
                           output = "numbers.tex", threads = nothing)

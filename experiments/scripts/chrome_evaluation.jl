@@ -39,9 +39,9 @@
 #             baseline, kind "schoeps", is T. Schöps's own camera, refused otherwise), and paired.tsv: the paired photograph
 #             bootstrap of [evaluate] comparisons (src/chrome_evaluation.jl paired_differences). The start is
 #             fit_rotation_center (c, d from the dots' bearings at the index rotations); the refine is Estimation's
-#             refine_camera_and_poses on RotationCenterViews, the model's camera held, at [evaluate] optimization_strategy (required;
+#             LevenbergMarquardt on CameraPosesProblem of RotationCenterViews, the model's camera held, at [evaluate] optimization_strategy (required;
 #             an Estimation strategy table, type "triggs": the Triggs-corrected LM at efficiency_constant × the index stage's pooled
-#             noise scale), capped at [evaluate] iterations; eval_<label>.json's `fit` records its retcode, iterations, scale and width. The optional weights / holdout switches whiten the dots by the detect run's covariances and add
+#             noise scale), capped at [evaluate] iterations; eval_<label>.json's `fit` records its retcode, successful_retcode, stats.nsteps, scale and width. The optional weights / holdout switches whiten the dots by the detect run's covariances and add
 #             the held-out variant (EVALUATE_FIT_SWITCHES). The registrations are the
 #             index stage's ([evaluate] index = "stage") or an index run of record given as an input (a config without [detect] and
 #             [index]); a model is an input or a case of [upstream] radiometric_refinement
@@ -96,10 +96,10 @@ function _detect(dir)
     rows = Tuple[]
     # a raw_green set's photographs are read as their RAW mosaics under each frame's sensor model (`raw_photographs`), detected on
     # Features' bilinear green image on the raw grid; a luma set's are its decoded photographs (no sensor model:
-    # `sensor_characterisation` empty)
-    raw = DETECT.image == "raw_green" ? raw_photographs(CFG, DETECT.photos, names, DETECT.sensor_characterisation) : nothing
+    # `sensor_characterization` empty)
+    raw = DETECT.image == "raw_green" ? raw_photographs(CFG, DETECT.photos, names, DETECT.sensor_characterization) : nothing
     raw === nothing || VgtkIO.write_record(joinpath(dir, "sensor_models.json"),
-        Dict{String, Any}("schema" => EXPERIMENT_RECORD_SCHEMAS.sensor_models, "sensor_characterisation" => DETECT.sensor_characterisation,
+        Dict{String, Any}("schema" => EXPERIMENT_RECORD_SCHEMAS.sensor_models, "sensor_characterization" => DETECT.sensor_characterization,
                           "photos" => RadiometricCamera.sensor_record(names, raw.models)))
     for (i, name) in enumerate(names)
         img = raw === nothing ? detector_image(photos, name) : (VgtkFeatures.load_raw_mosaic(raw.files[i]), raw.models[i])

@@ -1,5 +1,379 @@
 # Changelog
 
+## 0.4.2
+
+A patch: the package's code is unchanged. The camera test checked the camera's exact field list, which a camera part
+appended by VisualRadiometryToolkitCore 0.2.1 (`spectral_sensitivity`, default `NoSpectralSensitivity()`) would fail. It now
+checks that the camera's four parts lead and that no in-focus blur field exists, which holds on VisualRadiometryToolkitCore 0.2.0
+and 0.2.1.
+
+## 0.4.1
+
+A patch: the package's code is unchanged. Two tests failed in a registry install of 0.4.0 (`pkg> add RadiometricCamera`,
+`Pkg.test`), never in the repository's own run:
+- The README example's fresh-environment run developed the stack packages the package's `[sources]` took by path, a
+  TEMPORARY step of the solve branch. With those `[sources]` removed for 0.4.0 the list was empty and its `Pkg.develop` call
+  a `MethodError`. It now develops the package and adds every other package the install line names from the registries.
+- The no-configuring-constant item's stale-entry check counted the allow-list entries of the experiments' drivers, which
+  an installed package does not have. That check now runs in the repository only, where the experiments are scanned.
+
+## 0.4.0 (unreleased; breaking)
+
+- **Calling conventions with no exemption** (audit6; `.argorder_allow` deleted, Core's `argorder_check.jl` gates with no
+  allow-list): `draws([T = Float64,] sampler, h_or_key, i)`, the type leading (was after the sampler), and
+  `all_parts!(f, θ)` (was `all_parts`, in Core's RETIRED_NAMES): it fills the state's device cache when that is empty.
+  VisualGeometryToolkitIO's camera body is written and read with the pixel frame leading,
+  `camera_json(frame, camera; length_unit)` and `camera_from_json(BoundedCamera, frame, body; length_unit)`.
+
+RadiometricCamera on VisualGeometryToolkitCore 0.14's estimation interface: every estimator is `solve(problem, algorithm)`
+(CommonSolve's verb, Core's front end), and a `FitResult` is read by field. No calibration number moves (below).
+
+- **Breaking: the problem's structure is its data's, a run's I/O its driver's (coordinator ruling R1, audit finding N9).** No problem
+  carries a context (`p` is `NullParameters`):
+  - `CalibrationData` gains `calibration_settings` (the calibration's `CalibrationSettings`: the blocks held, the grid, the focus, the
+    masks, the rendering, the lighting, the material, the vignetting, the warping, the edge; its keyword, `CalibrationSettings()` by
+    default for bare data; `settings` stays the render settings, the kernels' and a `CalibratedCamera`'s). `CalibrationPhotographs(geometry,
+    photographs; run, settings, device = default_backend())` holds the run's start options (`run_options`, `start_options(run, settings)`),
+    the settings (`calibration_settings`) and the device; the calibration is `solve(EstimationProblem(CalibrationEstimate,
+    CalibrationPhotographs(g, files; run, settings, device)), alg; stops)` (was `…(g, files), (; run, device))`), the refinement
+    `solve(RefineProblem(f, u0), refinement; stops, callback)` (was `RefineProblem(f, u0, run)`; `load_calibration_start` returns it so).
+  - `RadiometricRefinement(; optimizer, radiometry, radiometry_stops, lm_chunk)` drops its `settings` (positional) and its `log`; the
+    check that a joint radiometry takes no vignetting smoothness moves to `init` (and `read_calibration`, which refuses it as before).
+    `read_calibration` returns `(run, settings, algorithm, stops)` (was `(run, algorithm, stops)`, the settings
+    `algorithm.refinement.settings`); `config_dict(run, settings, algorithm, stops)` and `write_pipeline_config(dir, run, settings,
+    algorithm, stops; header)` take them so; `save_calibration_start(dir, f, θ; run)` and `save_radiometric_calibration(f, θ, result;
+    run)` read the settings from `f` (their `settings` keyword is gone).
+  - The solve and `init` take `callback`, Core's LM contract `callback(state::LmIterationState) -> Bool` (`true` stops): `state.iteration`
+    the refinement's iteration across its LM chunks, `state.u` the iterate's estimate decoded, `(; camera, poses, mat, surface, light)`,
+    `state.linear_solves` and `state.elapsed` the refinement's so far. The internal LMs (`_lm_views!`, `_lm_tiles!`) take the same
+    `callback` (was `iter_callback(it, cost, camera, poses, mat, surface, light)` and `lm_log`).
+  - The checkpoints (`lens_ckpt.json` | `grid_ckpt.json` every 5 iterations; with `io.checkpoint_each` `*_it<N>.json`, `poses_it<N>.json`,
+    `state_it<N>.json`) and the LM's per-iteration log are a callback the driver builds, `calibration_checkpoints(prob, run)` (new,
+    public); the live monitor stays the refinement's printed output. It reads the started problem, which a driver obtains from the
+    calibration's `init`: `init(EstimationProblem(CalibrationEstimate, data), alg).cache.prob`, the `RefineProblem(f, u0)` its
+    refinement stage was initialized with (the start has one path, `init`; its builder is internal: audit3 NEW-1). bin/refine.jl
+    hands the callback to the solve.
+  - A resume is the started problem continued from a finished state in place, `load_calibration_state!(prob, refinement, path;
+    sweep = false)` (new, public: the state loaded into `u0`, the vignetting tied to its rule and gauged, the printed edge started,
+    then the closed-form sweep by `refinement`'s radiometry when the driver asks, `sweep = resume.sweep`, and always when the
+    state's vignetting is not the run's; `f.start.resumed` records it). **Numbering:**
+    `resume.iteration_offset` numbers the checkpoints and the LM log (`calibration_checkpoints`); the monitor's `it` lines and the
+    "sweep after it" lines of refine.log count the refinement's own iterations from 1 on a resumed run (they included the offset), and
+    the "resumed from" line no longer prints the offset. The LM log's first column is the refinement's iteration across its chunks,
+    with the offset (it restarted per chunk).
+  - The start writes nothing: `_start_state` no longer requires or creates `io.out` (the driver's, bin/refine.jl).
+- **Breaking: the acceptance audit's third round (audit3).**
+  - The started problem's reading, `init(…).cache.prob`, is Core's documented reading of a cache (an `EstimationCache`'s
+    fields are public readings, VisualGeometryToolkitCore 0.14): this package documents its calibration's `cache`, the
+    refinement stage's `init`. experiments names each strategy table's class by its problem type, the reader's
+    first argument (`optimization_strategy_from_toml(CameraPosesProblem, table)`, `scoring_from_toml(P, table)`).
+  - `build_problem` and `build_problem_grid` are internal (`_build_problem`, `_build_problem_grid`): their `(bundle, idx)` return made
+    the bundle's variable layout a public protocol (NEW-3). The LM's bundle type, `CalibrationBundle`, and `tile_costs` stay public.
+    The device-against-CPU Jacobian check moves with them into the package, `bin/jacobian_parity.jl` (was
+    experiments/test/pipeline/jacobian_parity.jl): it builds the per-tile problem with the internal builder and evaluates NLLSsolver's
+    residual protocol on its tiles, no solve; experiments drops its `NLLSsolver` and `Static` dependencies.
+  - `load_session(…; lens = :grid)` keeps the grid start's `FitResult`, `lens_start` (its `retcode` and `stop_rule` the regression's;
+    `nothing` with `lens = :camera`), beside `lens₀`, its `u` (N7). The example prints each grid start's termination record; the
+    benchmark refuses a fixture whose grid start did not succeed.
+  - The GCV selection's record (`_gcv_selection`: the vignetting's and the grid smoothness's, in the start and run records) keeps its
+    solve's termination record, `retcode` and `stop_rule` (their names), beside `β` and the metadata (NEW-4). A record written before
+    holds neither key; no reader requires them.
+  - `rc/run_parameters/v5.0`: the record no longer stores `stopped`, a second stop-rule string beside the termination record
+    (`retcode`, `stop_rule`); `load_pipeline_metrics` no longer returns it. A v4.0 record reads through its version step, the key
+    dropped (read as the `stop_rule` of a record that has none) (NEW-5).
+  The same numbers, bit for bit (the golden scenes and tier).
+- **Breaking: configuration version 4: the optimizer's stops are `[levenberg_marquardt.stops]`** (VisualGeometryToolkitCore's table
+  of the host LM's stops, decision 11 / C16) and its log is `[io] optimizer_log` (a run's output, the driver's). `RC_CONFIG_VERSIONS`'
+  step 3 → 4 moves `[optimizer]`'s `max_iter`, `max_time`, `ftol`, `xtol_rel` and `log`, their values kept; `[optimizer]` holds `type`
+  alone; a current file holding a version-3 key is refused naming its new place. `REFINE_ONLY_KEYS` and `PIPELINE_OUTPUT_KEYS` name
+  the current keys (`levenberg_marquardt.stops.max_iter`, …, `io.optimizer_log`); `config_key` undoes every move into another table
+  (a key's too: `config_key(v1, "levenberg_marquardt.stops.max_iter") == "lm.max_iter"`), and `split_refine_only` splits a nested
+  table. Every stored config (version 1, 2 or 3) loads as it is on disk. configs/default.toml is version 4.
+- **The LM's record's minimized cost is `objective`** (Core 0.14, spec §7: `r.metadata.objective`, was `metadata.cost`); the radiometry
+  refines' own record keeps its `cost`.
+- **Breaking: `calibrate` is retired (one estimation verb).** It was a one-line synonym of the calibration's `solve`; it is refused by
+  name. The data of a calibration from scratch are a type, `CalibrationPhotographs(geometry::StartGeometry, photographs)` (was the
+  bare tuple `(geometry, photographs)`): `solve(EstimationProblem(CalibrationEstimate, CalibrationPhotographs(g, files), (; run,
+  device)), alg; stops)`, or `init` (the start) then `solve!` (the refinement). A file count that differs from the geometry's
+  photographs is a `DimensionMismatch`.
+- **Breaking: the closed-form blocks are a REFINE (they start from the parameters' current blocks).** `RefineProblem(RadiometryData(f,
+  parts), θ[, (; light, vignetting, mu)])` (was `EstimationProblem(RadiometryBlocks, (f, θ, parts)[, blocks])`), its context read by
+  Core's `read_context` (a misspelt block refused); `RadiometryBlockDescent` and `JointRadiometry` are `RefineKind`. Their sweeps are
+  the solve's `stops`, Core's `ToleranceStops` (`max_iter` the sweeps, `rtol` the relative cost decrease; one sweep at 1e-4 by
+  default): `RadiometryBlockDescent(; vignetting_smoothness, verbose)` and `JointRadiometry(optimizer::LevenbergMarquardt; stops =
+  LmStops(; max_iter = 40, ftol = 1e-12), verbose)` lose their `sweeps`/`reltol` fields; `JointRadiometry` takes its optimizer as an
+  argument (was its `damping`) and its inner LM's stops as a field (were hard-wired). `RadiometricRefinement(settings; …,
+  radiometry_stops)` holds the stops of its sweeps between LM chunks (`[sweep] iterations`, as before). The same sweeps, bit for bit.
+- **Breaking: configuration version 3: `[sweep] radiometry`, the closed-form blocks' algorithm by its tag** (`RADIOMETRY_TAGS`,
+  a Core `TagRegistry`: `"radiometry_block_descent"` | `"joint_radiometry"`), in place of the switch `[sweep] joint` that picked it.
+  `RC_CONFIG_VERSIONS`' step 2 → 3 reads a version-2 (or earlier) file's `joint = "on"` / `"off"` as the tag; a current file holding
+  `joint` is refused naming its version. configs/default.toml is version 3.
+- **The grid smoothness's GCV linearization is Core's `linearize`** (audit RC #8, R22: no NLLSsolver solver call outside Core):
+  `select_grid_smoothness_weight` reads the Gauss–Newton systems of the per-tile data and of the unit-weight smoothness over the free
+  patch blocks from `VgtkCore.linearize(bundle, bundle.variables; free, classes = (PerTileResidual, GridSmoothnessResidual))`, its
+  tiles' view batches registered at the vector Core's `prepare_evaluation!` names, where it accumulated them itself through NLLSsolver's
+  `varindices`, `getvars` and `computeresjac`. The same blocks in the same order with the same sums: bit-identical.
+- **Breaking: `read_back!`, `extract_variables` and `extract_variables_grid` are internal** (the bundle's variable layout is no
+  public protocol): a `CalibrationBundle(variables, blocks, free, decode)` holds its route's reading of a variable vector, and its
+  `block_result` (Core's block contract) assembles the LM result's `u`, the NamedTuple `(; camera, poses, mat, surface, light)`
+  the solved variables encode (copied out of the cache's vector), which the route writes into the parameters. The same values.
+- **Public for the paper project (#46: no reach into RadiometricCamera's internals).** The helpers experiments/ calls become documented
+  public API, renamed off their `_` (no alias): `weighted_rows` (was `_whiten`), `select_rows` (`_select_rows`), `project_points`
+  (`_project_from`), `each_chunk` (`_each_chunk`), `share_read_only!` (`_shared_read_only!`, its CUDA-extension method too),
+  `refinement_structure` (`_refinement_lm`); and public as they are: `lm_route`, `LmRoute`, `PerViewRoute`, `PerTileRoute`,
+  `gauge_center_value`, `GaussianDerivativeEdges`. VisualRadiometryToolkitCore's and VisualGeometryToolkitCore's names are no longer
+  reached through `RadiometricCamera.` (their owners'). The same code.
+- **A pixel's footprint over a printed page's texture is RadiometricCamera's** (the kernel moves here from the paper project, which
+  built the kernels' internal `View`): `texture_footprints!(n, cols, vals, camera, pose, board, settings, texture_size, us, vs;
+  device)`, its slots `texture_footprint_slots(settings)` and the bilinear texels `texel_weights(𝐛, TW, TH)` (public). The same
+  kernel, bit for bit.
+- **The grid start's context is read by Core's `read_context`** (`GridStart`: `coverage`, `device`; another key is an
+  `ArgumentError`), and every termination of its regression is documented as accepted as a start (an exact resample that did not
+  converge now says so in one line, as the parametric starts did).
+
+- **Breaking: the calibration LMs on Core's block contract (R22: `LmProblem` and `lmsolve_chart!` are Core-internal).** The two LM
+  problems are a `CalibrationBundle` (public: `variables`, `blocks`, the free mask `free`), a `VgtkCore.AbstractBlockProblem` of the
+  block contract (`block_structure`, `fixed_variables`, plain least squares, no residual summary), solved by
+  `init(RefineProblem(bundle, bundle.variables), LevenbergMarquardt(; damping); stops, callback)` and `solve!` (`_solve_bundle!`):
+  - `build_problem(f, u0; fixed, height_degree, inplane)` and `build_problem_grid(f, u0; patch, fixed, height_degree, smoothness,
+    inplane)` return `(bundle, idx)`; they take no `damping` (the LM's: `LevenbergMarquardt`'s field, the optimizer's), and its blocks
+    are `bundle.blocks` (`get(problem.problem.costs, T)` → `filter(c -> c isa T, bundle.blocks)`; `tile_costs(bundle)`);
+  - `_lm_views!`, `_lm_tiles!` and the refinement's chunks return the LM's `FitResult` (`retcode`, `stop_rule`, `stats.nsteps`,
+    `metadata.objective` = ‖r‖²) in place of `(; code, rule, iterations, cost)`; `CalibrationMetadata.solver` holds it; `lm_termination`
+    reads `(r.retcode, r.stop_rule)`; the bundle's `block_result` assembles the estimate, `u = (; camera, poses, mat, surface, light)`
+    (below);
+  - the solve's blocks are evaluated in batches again (the concurrent window, the grid's view batches): the bundle's
+    `prepare_evaluation!` (Core's block-contract generic) records the two vectors NLLSsolver evaluates them at in
+    `bundle.solver`, where the requests find their variables, as they found them in the `LmProblem`'s fields before; the
+    same values, bit for bit;
+  - the per-iteration callback is Core's `callback = state -> Bool` on an `LmIterationState` (the iterate `state.u`, `cost`,
+    `best_cost`, `damping`, `linear_solves`, `scaling`, `trial_ready`): the trace, the monitor, the `log` lines and the final
+    iteration's mark read the same values from it; `verbose` prints RC's own line per iteration (`_lm_print`, was NLLSsolver's);
+  - the closed-form blocks' joint LM (`JointRadiometry`) is a row problem, `_RadiometryLm{N} <: VgtkCore.AbstractRowProblem{N}`
+    (`chart_size = (1, Val(N))`: its rows stay on the device), solved by `solve(RefineProblem(lm, zero(SVector{N})),
+    LevenbergMarquardt(; damping); stops)`.
+  No number moves: Core builds the same NLLSsolver problem from the same variables and blocks (the golden replay, every leaf `===`).
+- **Breaking: American in identifiers, wave 2 (decision 11; VisualGeometryToolkitCore 0.14, VisualGeometryToolkitIO 0.12).** Core's
+  `pixel_centers` (was `pixel_centres`) and `is_inside_texel_centers`, IO's `meters` (was `metres`), with no alias. The region kinds
+  embed IO's region body, whose polygon now stores its star centre under `"center"`: **`rc/initialization_region/v2.0`** and
+  **`rc/image_region/v2.0`**, each with a v1.0 → v2.0 version step calling IO's `migrate_region` (every other key as stored). A v1.0
+  record reads through it, in place (never rewritten): checked on the 236 published `rc/initialization_region/v1.0` records and the
+  12 `rc/image_region/v1.0` records of the paper's capture sets (each value `===` its v1.0 body's, each file's bytes unchanged), and
+  tested on v1.0 records of a rect, a polygon intersection (its `"centre"`) and an ellipse.
+- **The experiments on the breaking set.** The chrome evaluation's board refit is a row problem (`BoardRows{N} <:
+  AbstractRowProblem{N}`, `solve(RefineProblem(rows, 0), LevenbergMarquardt())`, Core's `LmStops()` as before); the texture solves
+  are `solve(PenalizedLeastSquaresProblem(op, b; w, u0, diagonal), CGLS(); stops = ToleranceStops(; rtol, max_iter))` (was Core's
+  `cgls`), their records unchanged; a `CountedLO` call record is a `FitResult` (`stats.nsteps`); the project's residual statistics
+  are `residual_statistics` (was `residual_summary`, the name of Core's block-contract hook; `src/residual_statistics.jl`); and a
+  table row's legacy retcode spelling (`"converged"`, …: a record before Core 0.14) reads through IO's `termination_from_legacy`
+  (it was refused). The chrome evaluation's tests are a contract test of the grid-pose problem's refit step (`refine!`).
+
+- **Breaking: American in identifiers (owner decision 11).** Core's `SensorCharacterisation` is `SensorCharacterization` and its
+  `ModelReason` `NoCharacterisation` is `NoCharacterization`; RC follows, with no alias:
+  - the camera option `camera.sensor_characterisation` → `camera.sensor_characterization` (`CameraOptions.sensor_characterization`);
+    a configuration of version 1 (no `config_version`) that spells the old key reads through the converter (`RC_CONFIG_VERSIONS`'
+    v1 → v2 step), the value unchanged; a version-2 file is refused it, naming the new key;
+  - `photo_set(…; characterisation)` → `photo_set(…; characterization)`, and `prediction_observation`'s third argument;
+    `NO_SENSOR_CHARACTERISATION` → `NO_SENSOR_CHARACTERIZATION`; the retired stub `sensor_characterisation(…)` (an earlier
+    release's, refused by name) is deleted: Core's retired-name list now names the spelling;
+  - **`rc/run_parameters/v4.0`**: the run record's key `sensor_characterization` and its frames' reason `NoCharacterization`; a v3.0
+    record (RC 0.3) reads through its version step (`_run_parameters_v4`), every other value as stored — tested on the
+    experiments' recorded golden run (`siemens_coarse_full/parameters.json`, unchanged);
+  - the experiments: the experiment and stage `sensor_characterization` (its driver, config, sbatch, source and test files
+    renamed), its table `[characterize]` and `characterize_sensor`, the input `fx3_sensor_characterization`, the drivers'
+    keyword `characterization`, `load_sensor_characterization_config`, `case_characterization`. The recorded data keep their
+    names (the directory `sensor_characterisation/`, the files `fx3.sensor_characterisation.*`, the tier
+    `rc_sensor_characterisation_20261113`, the former IO kind `vgio/sensor_characterisation/v2.0` the record of record holds,
+    read through IO's steps). No number moves.
+- **On VisualRadiometryToolkitCore 0.2.0** (`[compat]` `"0.2"`, VisualRadiometryToolkitIO `"0.1.2"`): its notation aliases are
+  deleted, and RC calls the functions by their names, with no alias of its own. `𝔣` → `focus_point`, `t̂` → `inverse_focus_distance`, `π̂⁻¹` → Core's
+  `backproject` (RC's `View` method of it), `𝔭` → `center_of_projection`, `𝐩_of_pixel` → `sensor_position`, `𝐩_sample` →
+  `sensor_sample`, `𝐚_sample` → `aperture_sample`, `𝐚_weight` → `aperture_weight`, `𝐚_border` → `aperture_border_sample`,
+  `Θ_m_nonlinear` → `nonlinear_parameters`, `with_μ` → `with_diffuse_weight`, `𝛂` → `roughness`, `𝛈` → `refractive_index`, `𝔟` → Core's
+  `centroid`, `ρ_c` → `albedo` (the symbols stay the paper's notation in prose, fields and locals). A board's facing is
+  `with_facing(TexturedTarget(…), viewpoint)` (the `facing` keyword is gone). `VignettingOptions.chart` is the radial chart's
+  value (`LinearChart()`, `ProjectiveChart()`, `EquisolidChart()`), read and written through `RADIAL_CHART_TAGS`. The TOML keeps its
+  strings (`chart = "projective"`), so there is no converter step. RC's refusals of the names that moved to VisualRadiometryToolkitCore
+  stay, with the old "the paper's symbol stays its alias" hints dropped.
+- **Breaking: the run's data are the problem's `p`; `PipelineOptions` is split (#16).** `PipelineOptions` is removed, with no alias and
+  no property forwarding, into two values, each TOML table in one (the TOML does not change: no key moves, no converter step):
+  - `RunOptions` (the run's data and input/output: `io`, `frontend`, `camera` — the capture's facts —, `resume`, `selfcheck`,
+    `compute`) and `CalibrationSettings` (the calibration's typed settings: `fixed`, `grid`, `focus`, `masks`, `rendering`,
+    `lighting`, `material`, `vignetting`, `warping`, `edge`); every option is read at its real path (`opts.io.out` → `run.io.out`,
+    `opts.grid` → `settings.grid`);
+  - `pipeline_options(d) -> (run, settings)`; `read_calibration(d) -> (run, algorithm, stops)`; `config_dict(run, settings)`,
+    `config_dict(run, algorithm, stops)`, `write_pipeline_config(dir, run, settings)` / `(dir, run, algorithm, stops)`;
+    `start_options(run, settings) -> (run, settings)`;
+  - `RadiometricRefinement(settings; optimizer, radiometry, lm_chunk, log)` holds the `CalibrationSettings` alone
+    (`alg.options` → `alg.refinement.settings`); the run is the problem's context: `EstimationProblem(CalibrationEstimate,
+    (geometry, photographs), (; run[, device]))` and `RefineProblem(f, u0, run)` (`CalibrationCache.prob`,
+    `load_calibration_start`'s result);
+  - `calibrate(geometry, photographs, run, algorithm; stops, device)`; `start_geometry(run, settings; record)`;
+    `start_photographs(run, names)`; `selfcheck(g; run)`; `save_calibration_start(dir, f, u0; run, settings)`;
+    `load_calibration_start(dir; run, settings, device, …)`; `save_radiometric_calibration(f, u0, result; run, settings)`;
+    a start record's `options` is its `(run, settings)`.
+  No number moves: the same options reach the same code.
+- **No upstream internal name (R22): the reductions' work items are Core's public `reduction_work_items(n)`; the row-job launcher is
+  public, `launch_rows!`.** The closed-form radiometry's partial-sum count read Estimation's internal `_REDUCTION_ITEMS` through RC's
+  own `_reduction_items` (removed): it is Core's `reduction_work_items` (VisualGeometryToolkitCore 0.14, the same `max(1, min(n, 2048))`).
+  RC's row-kernel launch through Core's `pointwise!` (`_launch_row_job!`) is the public `launch_rows!(row!, out, n, args...; exec)`, and
+  the experiments' sparse-operator kernels (experiments/src/texture_recovery.jl), which called Core's internal `_launch_rows!`, run
+  through it. Bit for bit: a row's values do not depend on its launch.
+- **The geometry image `"raw_green"` through Features' public `bilinear_green`** (VisualGeometryToolkitFeatures 0.10's export):
+  `raw_green_image` called the internal `_bilinear_green` kernel (R22); it now reads the public function, the same kernel, bit for
+  bit. The experiments' check that the decode is the chrome detect's image compares with `bilinear_green` and no longer reads
+  Features' source text (experiments/test/drivers_tests.jl).
+- **Breaking: a smoothness weight chosen by GCV is Estimation's `GeneralizedCrossValidation()` (spec §9 G-j).** Estimation retired
+  `gcv_select` and the weight `:gcv`; RC follows, with no alias:
+  - `PSplineSmoothness(order, :gcv)` / `BendingSmoothness(:gcv)` → `PSplineSmoothness(order, GeneralizedCrossValidation())` (a weight is a
+    `Float64` or the algorithm value); `RadiometryBlockDescent(; vignetting_smoothness = GeneralizedCrossValidation())`, and
+    `_update_vignetting!`'s `smoothness_weight`; a Symbol weight is refused (`check_penalty_weight`'s `ArgumentError`);
+  - the selection is `solve(EstimationProblem(Hyperparameter, curve, (; scale)), GeneralizedCrossValidation())` in both GCV solves
+    (the vignetting's closed form, the grid's linearization: `select_grid_smoothness_weight` takes the weight's algorithm from its
+    smoothness); the records keep their shape, `(; β = r.u, r.metadata...)` = gcv_select's `(; β, λ, gcv, rss, dof, log10_β_bracket,
+    at_bracket_end)`;
+  - the TOML does not change: `weight = "gcv"` reads as `GeneralizedCrossValidation()` at its defaults, and writes back as `"gcv"`
+    (`weight_record`; a non-default bracket or scan is no option spelling and is refused by the writer, never written as the default).
+  No number moves: the same scan and Brent search on the same curves.
+- **Core's public `matvec!` and `toml_leaves`** (VisualGeometryToolkitCore 0.14, Phase 1A): the device Jacobian's `Jᵀr` and the
+  boolean-switch scan called the internal `_matvec!` and `_toml_leaves` (R22); they read the public functions, the same code, bit for bit.
+- **Breaking: the refinement is a refine, `solve(RefineProblem(f, u0), RadiometricRefinement(…); stops)` (#18).**
+  `CalibrationState` (data and estimate in one mutable struct) is removed, with no alias and no property forwarding:
+  - `CalibrationData` (the problem's `f`: the board's design, the render settings, the masks and pixel lists, the photographs and
+    their observations ϕ, the weights, the vignetting rule, the backend and its device cache, the channel, the focus smoothness,
+    the μ interval, the code steps, the sensor models and observation model, the run record, the start) and
+    `CalibrationParameters` (the problem's `u0`, refined in place: `camera`, `poses`, `mat`, `light` and the board's `surface`,
+    the `TargetState` the board carried before; the kernels' board is the design with that surface, `_board(f, θ)`);
+  - `CalibrationState(board, settings, camera, poses, mat, light, targets; …)` → `calibration_problem(…)` (the same arguments: a
+    `RefineProblem` of `CalibrationData(board, settings, camera, poses, targets; …)` and `CalibrationParameters(f, camera, poses,
+    mat, light)`), each field read at its real path (`s.ϕ` → `f.ϕ`, `s.camera` → `u0.camera`, `s.board.state` → `u0.surface`);
+  - every function of a state takes the part(s) it reads: `cost(f, u0)`, `render_all(f, u0)`, `photometric_residuals(f, u0)`,
+    `all_parts(f, u0)`, `build_problem(f, u0; …)`, `build_problem_grid(f, u0; …)`, `save_state(path, f, u0, names)`,
+    `load_state_into!(f, u0, state, names)`, `set_radiometric_target!(f, u0, t)`; `n_views`, `geometric`, `focus`,
+    `aperture_radius`, `board_surface`, `set_surface!`, `set_vignetting!`, `set_pose!` of `u0` alone; `data_norm2`, `lm_abstol`,
+    `observation_model`, `residual_channels` of `f` alone; `RadiometryBlocks` on `EstimationProblem(RadiometryBlocks, (f, u0, parts))`;
+  - `RadiometricRefinement(options; optimizer, radiometry, lm_chunk, log)` (a `RefineKind`: the former `RadiometricCalibration`'s
+    fields) solves `RefineProblem(f, u0)`; `RadiometricCalibration(refinement)` (the `FitKind`: the start, then the refinement)
+    holds it, `read_calibration` returns `RadiometricCalibration(RadiometricRefinement(…))` (`alg.options` → `alg.refinement.options`);
+  - `CalibrationCache` holds `prob` (the started `RefineProblem`; was `state`); `load_calibration_start` returns the
+    `RefineProblem` (`solve(prob, alg.refinement; stops)`, was `solve(EstimationProblem(CalibrationEstimate, state), alg; stops)`);
+    `save_calibration_start(dir, f, u0; options)`; the retired View-form `CalibrationState` and `lens(::CalibrationState)` stubs are
+    gone with the type. No arithmetic moves: the same kernels on the same values;
+  - `RadiometricCalibration`'s `init` runs its refinement stage through the front end (spec §9 G-l): its cache is
+    `init(RefineProblem(f, u0), refinement; stops)`, an `EstimationCache` of the `CalibrationCache` (holding the started
+    problem, as before), so `solve!` records the stage's problem and algorithm before relabelling the result with the calibration's.
+- **Experiments: `experiments/chrome_evaluation/v2.0`, the FitResult's names in the eval record (decision 11).** Each fit of
+  `eval_<label>.json`'s `fit` (`in_sample`, `held_out.even` / `.odd`) records `successful_retcode` (was `converged`) and
+  `stats.nsteps` (was `iterations`), and the fit's iteration cap is `fit.max_iter` (was `fit.iterations`, the `LmStops`' `max_iter`
+  it sets). A v1.0 record — the run of record's, written under the project's earlier name — reads through the version step of the
+  one reader, `read_chrome_evaluation` (in memory; the files stay as published): scripts/chrome_index_grid.jl's rows read it. Tested
+  on a fixture of the run of record's values and on its 253 eval records where results_root() binds them: every value `===`.
+- **Breaking: the calibration is an algorithm.** `start_calibration` and `refine_calibration!` are removed (check_naming R15: a
+  `refine_` name is a kind, never a function), replaced by `RadiometricCalibration(options)` (a fit, `FitKind`) on
+  `EstimationProblem(CalibrationEstimate, (geometry, photographs)[, (; device)])`:
+  - `start_calibration(geometry, photographs; options, device)` → `init(EstimationProblem(CalibrationEstimate, (geometry,
+    photographs), (; device)), RadiometricCalibration(options))`, its cache a `CalibrationCache` (new: the started `state` and the
+    run's `options`); the start reads `start_options(options)` with the run's `io.out`, as `calibrate` did. The four-argument form
+    builds its `StartGeometry(camera, poses, observations, target; names)` first;
+  - `refine_calibration!(state; options)` → `solve!(cache)`, or `solve(EstimationProblem(CalibrationEstimate, state),
+    RadiometricCalibration(options))` of a started state (`load_calibration_start`'s);
+  - `calibrate` (a task verb) is that `solve` in one call, unchanged.
+- **Breaking: the optimizer is the algorithm's, the stops the solve's (the stack's `solve(problem, alg; stops)`).**
+  `RadiometricCalibration(options; optimizer = LevenbergMarquardt(; damping = LevenbergDamping()), log = "")`: the refinement's
+  optimizer (VisualGeometryToolkitCore's `LevenbergMarquardt`, its damping Levenberg's λ·I, the former `LM_DAMPING`, now the
+  algorithm's default and no constant) and the LM's per-iteration log; the stop settings are Core's `LmStops`, the solve's
+  keyword (`solve(problem, alg; stops)`, `init`'s, `calibrate`'s), configs/default.toml's by default. `calibrate(geometry,
+  photographs, algorithm; stops, device)` takes the algorithm.
+  - `LMOptions` and `PipelineOptions.lm` are removed: the TOML's `[lm]` table is **`[optimizer]`** (`type = "levenberg_marquardt"`,
+    `OPTIMIZER_TAGS`; `max_iter`, `max_time`, `ftol`, `xtol_rel`, `log`), read by **`read_calibration(path_or_dict; set) ->
+    (algorithm, stops)`**; `config_dict(algorithm, stops)` and `write_pipeline_config(dir, algorithm, stops)` write it.
+    `pipeline_options` still reads (and checks) a whole run's file. `REFINE_ONLY_KEYS` and `PIPELINE_OUTPUT_KEYS` name
+    `optimizer.*`.
+  - **Configuration versions** (VisualGeometryToolkitCore's `ConfigVersions`): `RC_CONFIG_VERSIONS`, configs/default.toml
+    `config_version = 2`. A file without `config_version` is version 1 (RC ≤ 0.3, every config of record) and is read through the
+    converter: `[lm]` is the `[optimizer]` table, its keys kept. The configs of record stay version 1 on disk; their start and
+    refinement settings are split as written (`split_refine_only` through **`config_key(table, key)`**, a current key as a
+    table's version names it), so no product key moves (tested on every experiments config of record).
+  - `run_lm!`, `run_lm_grid!` and `radiometry_lmsolve!` are internal (`_lm_views!`, `_lm_tiles!`, `_lm_radiometry!`, each
+    taking `stops` and `damping`): the calibration is reached through `solve` / `init` / `solve!`. `build_problem`,
+    `build_problem_grid` and `update_radiometry!(…; joint = true)` take the LM's `damping`.
+- **Breaking: the closed-form blocks are a solve.** `update_radiometry!`, `update_lighting!`, `update_vignetting!` and
+  `update_diffuse_weight!` are internal; the closed-form blocks are `solve(EstimationProblem(RadiometryBlocks, (state, parts),
+  (; light, vignetting, mu)), algorithm)` with `RadiometryBlockDescent(; sweeps, reltol, vignetting_smoothness, verbose)` (the block
+  sweeps) or `JointRadiometry(; damping, sweeps, reltol, verbose)` (their joint LM), a `FitResult{RadiometryBlocks}` (the blocks
+  written into the state; `metadata.cost`, `metadata.gcv`). `RadiometricCalibration` takes `radiometry` (one of the two; `[sweep]
+  joint`, `iterations`) and `lm_chunk` (`[sweep] lm_chunk`): `[sweep]` is the algorithm's table (`SweepOptions` and
+  `PipelineOptions.sweep` removed), read by `read_calibration`, its keys unchanged. Same arithmetic, same numbers.
+- **Breaking:** `calibrate(camera, poses, observations, photographs, algorithm; target, names)` is removed (keywords are configuration
+  only): the geometric calibration is data, `calibrate(StartGeometry(camera, poses, observations, target; names), photographs,
+  algorithm; stops, device)`.
+- **Changed: VisualGeometryToolkitCore 0.13.4's device policy.** The backend choices are Core's: `KernelAbstractions.isgpu`,
+  `kernel_float`, `dual_chunk`, `OnBackend(…; host_workgroupsize)`, `device_resident_threads`, `device_names` and
+  `on_device(T, S, device, x)`; the test scenes' board warping is Core's `Synthetic.saddle_height`. The repository's
+  DUPLICATION.toml is gone (no exception left). Same values.
+- **Breaking: the grid starts are a solve.** `GridStart(; lattice, node_count)` (a fit) on `EstimationProblem(SplineLens, source[,
+  (; coverage, device)])`, a `FitResult` of the bounded SplineLens camera (the regression's retcode, stop rule, stats and rms;
+  `metadata.regression`, and `resample` — an exact start — or `spacing`, `origin`, `supported` — a region start): `DerivedLattice()`
+  a SplineLens source resampled exactly (was `exact_start`), `NodeCountLattice()` a parametric source over the image region (was
+  `region_start`), `ImageLattice(G_x, G_y)` a parametric source's full-image lattice (new; was `grid_model(src, G_x, G_y)`).
+  `grid_model`, `exact_start`, `region_start`, `start_grid`, `schoeps_gridlens` and `schoeps_start` are removed (a Schöps run's
+  model: `load_camera("schoeps:" * path)` and `GridStart(; lattice = DerivedLattice())`). Same cameras.
+- **Public:** `PIPELINE_OUTPUT_KEYS`, `START_RECORD_FILE`, `START_MASKS_DIR`, `load_refinement_start`, `masked_observations` and
+  `Unweighted` (read by the paper project).
+- **Changed:** the start's per-view pose refit (`_refined_pose`) returns its `FitResult`; a start pose whose refine did not succeed
+  is not taken (`successful_retcode`), and a session pose refit that did not succeed keeps the session's pose.
+- **Breaking: the closed-form block updates are named `update_<block>!`** (check_naming R19: no identifier begins `solve_`):
+  `solve_Θ_l!` → `update_lighting!`, `solve_Θ_v!` → `update_vignetting!`, `solve_μ!` → `update_diffuse_weight!`,
+  `solve_linear_blocks!` → `update_radiometry!` (the composite block: its parts' updates per sweep, or the joint LM); the joint LM
+  `solve_radiometry_gn!` → `radiometry_lmsolve!` (a step named by its mechanism, as Core's `lmsolve_chart!`; internal since: the optimizer entry above). Same arguments.
+- **Breaking:** `fit_channels(s)` → `residual_channels(s)` (R15); the public constant `PRINT_PLANE` is removed (R20: a `const`
+  naming one concrete stack type) — the print blur's plane is `VisualGeometryToolkitCore.TargetPlaneFrame{:board}`, spelled.
+- **Changed: Estimation's estimators through `solve`.** The SplineLens starts (`grid_model`, `region_start`, `exact_start`) fit by
+  `CameraRegression(; tolerance = Inf, grid_size | lattice_spacing, forward = false)` on `CameraRegressionProblem(SplineLens,
+  source, region; support, device)` (one helper, `_spline_regression`; was `fit_camera`); a view's pose from its rays by Core's
+  `LevenbergMarquardt(; optimization_strategy = nothing)` on `BearingPoseProblem(cs)` (one helper, `_refined_pose`; was
+  `refine_absolute_pose`). Results are read by field (`r.u`, `r.retcode`, `r.stop_rule`, `r.stats.nsteps`, `r.rms`, `r.metadata`,
+  `successful_retcode(r)`). RC's LM damping (`LM_DAMPING`) is the `LmProblem`'s and the chart LM's damping argument, no longer an
+  `LmStops` field (Core 0.14). The generalized cross-validation is Estimation's `gcv_select` (RC keeps no copy).
+- **Tests:** the README test develops the stack packages the `[sources]` take by path (TEMPORARY, with those entries); the
+  experiments paper project's naming scan is skipped (TEMPORARY, `@test_skip`) until the owner rules whether experiments/ is ported to
+  0.4.0 or stays on the released 0.3.0. The goldens hold unmodified (rtol 1e-10): no calibration number moves.
+- **Tests:** the quality suite runs VisualGeometryToolkitCore's `check_duplication(RadiometricCamera)` (zero findings). Its
+  exceptions file moves to the repository root, where the checker reads it (in RadiometricCamera/ no check read it); every
+  remaining entry is TEMPORARY and names its removal (Core 0.13.4's device-policy functions and synthetic saddle, the ruling on
+  experiments/), and the `_TOML_DEFAULTS` entry is gone (Core's per-package infrastructure). Removed duplicates: one Gauss–Newton
+  block function for views and tiles (`_block_normal_equations` over `_block_jacobian` / `_cost_rows`); the moved names' refusals
+  listed in `MOVED_NAMES` (Core's convention; helper `_moved_name_refusal`); the tests' central difference, cache-type check and
+  two-view scene, one copy each.
+- **Dependencies:** VisualGeometryToolkitCore 0.14, VisualGeometryToolkitEstimation 0.13, VisualGeometryToolkitFeatures 0.10,
+  VisualGeometryToolkitIO 0.12 (none registered yet: the package's `[sources]` take them by path, TEMPORARY until they are).
+
+### experiments
+
+- **Changed:** on the Core 0.14 solve stack (TEMPORARY `[sources]` at the BlobBoards 0.8, LocalOptimizationDoneRight 0.8,
+  PanoramaStitching 0.11, monorepo and Visual Radiometry Toolkit port worktrees; compat RadiometricCamera 0.4). Every estimator
+  call is `solve(problem, algorithm)`: the index stage's RANSAC (`Ransac` on its `GridPoseProblem`, whose sample is
+  `sample_models` through `MinimalProblem` + `P3P`), its pixel refit (`LevenbergMarquardt` on `AbsolutePoseProblem`), the MAD scale
+  (`MedianNormScale`), the pooled scale (`PooledScale`), the rotation-centre start's least squares (`_linear_least_squares`:
+  `ReweightedLeastSquares` on a `LinearModel`) and refine (`LevenbergMarquardt` on `CameraPosesProblem` of `RotationCenterViews`,
+  its stops the problem's with the evaluation's cap), the ray models' best centre (`NearestPoint`), the parametric starts (`Ransac` on
+  `AbsolutePoseProblem`, then `CameraPosesProblem`), the sensor characterisation (`MasterDark`, `PhotonTransfer`), the board's page
+  map (`ReweightedLeastSquares` on `EuclideanMap{3}`) and Kabsch (`Kabsch`); results read by field.
+- **Changed: BlobBoards 0.8's board finder.** The texture recovery's `sheet_poses` reads `find_boards`' `uid => FoundBoard` pairs (the
+  pose `found.fit.u`, the scored set `found.correspondences`; was the `(uid, model, quality, scored)` tuple). The config of record's
+  `[poses.find_boards]` (texture_recovery_14mm_small.toml) is BlobBoards' run configuration version 2: the arm's find under
+  `[poses.find_boards.geometry.ransac]` (`scoring = { type = "student_t_uniform", outlier_halfwidth = 5.0 }`, its
+  `local_optimization_strategy`), `pose_disambiguation = "none"` (was `resolve_pose_ambiguity = false`); the same configuration
+  value for value (BlobBoards migrates the version-1 table to it). The boolean-switch lint's allowances for
+  `poses.find_boards.geometry.resolve_pose_ambiguity` and PanoramaStitching's `example.decode.cache` and
+  `example.registration.check_tracks` are gone: the first is a tag now, and no config of record holds a PanoramaStitching table
+  (its version 2's `registration.bundle` is a tag, not a boolean).
+- **Renamed** (check_naming R15: the kind words name no function): `fit_start` → `_fit_start`, `fit_rotation_center` →
+  `_fit_rotation_center` (its records keep `"method" = "fit_rotation_center"`), `refine_product` → `refinement_product`,
+  `refine_settings` → `refinement_settings`, `fit_operator` → `texture_operator`.
+- **Changed:** `tools/texture_benchmark.jl` takes `--key=value` flags (VisualGeometryToolkitEval's `cli_option`, the paper project's
+  one reader; was `key=value`). The reproduce test writes its number fragments through Eval's number macros.
+
 ## 0.3.0 (2026-11-25; breaking)
 
 - **Removed:** the stubs that refused, by name, the names moved to VisualRadiometryToolkitCore (`with_focus`, `Λ_ggx`, `posed_target`,

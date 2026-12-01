@@ -24,7 +24,7 @@
 #   The grid A/B on the synthetic Siemens case (experiments/grid_prior/) measured them; the defaults are its winner.
 #   weight       `[grid.smoothness] weight` β, or "gcv": β minimizing generalized cross-validation on the LINEARIZATION of the grid problem at
 #                the start (the data's Gauss–Newton system over the grid's interior nodes, the other blocks held at the start; the
-#                start's smoothness residual is zero; Estimation's `gcv_curve` and `gcv_select`) — `select_grid_smoothness_weight`, after the
+#                start's smoothness residual is zero; Estimation's `gcv_curve` and `GeneralizedCrossValidation`) — `select_grid_smoothness_weight`, after the
 #                closed-form start of the radiometry.
 # ---------------------------------------------------------------------------
 
@@ -180,57 +180,41 @@ function _add_grid_smoothness!(blocks, smooth::GridSmoothness, ip::AbstractMatri
 end
 
 """
-    select_grid_smoothness_weight(s, sm, interior; patch = GRID_PATCH, build_kwargs...) -> (smoothness, selection)
+    select_grid_smoothness_weight(f, θ, sm, interior; patch = GRID_PATCH, build_kwargs...) -> (smoothness, selection)
 
 The grid smoothness `sm` (its type and order; its weight the one chosen here) over the `interior` nodes (`[g_x, g_y]`) with its weight β chosen by generalized cross-validation
-(Estimation's `gcv_curve` and `gcv_select`) on the LINEARIZATION of the grid problem at the state's current values (the run's start): the Gauss–Newton
+(Estimation's `gcv_curve` and `GeneralizedCrossValidation`, `sm`'s weight) on the LINEARIZATION of the grid problem at the state's current values (the run's start): the Gauss–Newton
 system `JᵀJ`, `Jᵀr` of the per-tile data residuals over the columns of the grid's free patch blocks — the other blocks (poses,
 focus, aperture, material, vignetting, lighting) held where they are, so it is the criterion of the grid's own update — and the
 unit-weight smoothness's `DᵀD` over the same columns (its residual is zero at the start, its reference d̂₀ the start). `λ = w² =
 β Σϕ² / N / m̄` (the smoothness's row weight squared), so β is the same normalized weight `[grid.smoothness] weight` states. The problem is
-`build_problem_grid(s; patch, smoothness, build_kwargs...)`, the LM's own; one Jacobian evaluation of every tile and one
+`_build_problem_grid(f, θ; patch, smoothness, build_kwargs...)`, the LM's own; one Jacobian evaluation of every tile and one
 dense generalized eigendecomposition of the free columns (O(n³) in their number: 2 per present node, up to 2·7875 for a 105 × 75
-grid). `(nothing, nothing)` for none. `selection` is `gcv_select`'s record plus the counts of the linearization.
+grid). `(nothing, nothing)` for none; a smoothness of a stated weight β (not `GeneralizedCrossValidation()`) is an `ArgumentError`, before
+the linearization. `selection` is `_gcv_selection`'s record plus the counts of the linearization.
 """
-function select_grid_smoothness_weight(s::CalibrationState, sm::AbstractSmoothness, interior::AbstractMatrix{Bool}; patch::Tuple{Int, Int} = GRID_PATCH,
+function select_grid_smoothness_weight(f::CalibrationData, θ::CalibrationParameters, sm::AbstractSmoothness, interior::AbstractMatrix{Bool}; patch::Tuple{Int, Int} = GRID_PATCH,
                                        build_kwargs...)
-    lens = s.camera.geometric
-    ϕ² = data_norm2(s)
+    lens = θ.camera.geometric
+    ϕ² = data_norm2(f)
     unit = grid_smoothness(sm, lens, ϕ², interior; weight = 1.0)
     unit === nothing && return nothing, nothing
+    alg = smoothness_weight(sm)        # the weight is chosen here: a smoothness of a stated β has nothing to select
+    alg isa VgtkEstimation.GeneralizedCrossValidation || throw(ArgumentError(
+        "select_grid_smoothness_weight: the smoothness's weight is β = $alg, not GeneralizedCrossValidation(): nothing to select"))
     p1 = GridSmoothness(unit.type, unit.rows, unit.d0, 1.0, unit.β, unit.m̄)       # row weight 1: its Gauss–Newton block is DᵀD
-    problem, idx = build_problem_grid(s; patch, smoothness = p1, build_kwargs...)
+    problem, idx = _build_problem_grid(f, θ; patch, smoothness = p1, build_kwargs...)
     free_blocks = sort(setdiff(vec(idx.patches), idx.dependent_patches))
-    off = Dict{Int, Int}(); ncol = 0
-    for i in free_blocks
-        off[i] = ncol; ncol += Int(NLLSsolver.nvars(problem.variables[i]))
+    # the Gauss–Newton systems of the per-tile data and of the unit-weight smoothness over the free patch blocks, every
+    # other block held: Core's linearization of the bundle (NLLSsolver's visit order; the tiles of a view evaluated in one
+    # batch, one at a time, at the vector its `prepare_evaluation!` names)
+    data, smooth_rows = _with_registered(f, θ, problem, idx; concurrent = false, vectors = problem.solver) do
+        VgtkCore.linearize(problem, problem.variables; free = free_blocks, classes = (PerTileResidual, GridSmoothnessResidual))
     end
-    G = zeros(ncol, ncol); h = zeros(ncol); Q = zeros(ncol, ncol); q = zeros(ncol); rr = 0.0; n = 0
-    # the tiles of a view are evaluated in one batch, as run_lm_grid! does (bitwise the per-tile path's values)
-    _with_registered(s, problem, idx; concurrent = false) do       # the tiles of a view in its batch; one at a time
-        for T in keys(problem.problem.costs)
-            data = T <: PerTileResidual
-            (data || T <: GridSmoothnessResidual) || continue
-            for c in get(problem.problem.costs, T)
-                vi = NLLSsolver.varindices(c); vars = NLLSsolver.getvars(c, problem.variables)
-                flags = 0; cols = Int[]
-                for (k, v) in enumerate(vi)
-                    haskey(off, v) || continue
-                    flags |= 1 << (k - 1); append!(cols, off[v] .+ (1:Int(NLLSsolver.nvars(vars[k]))))
-                end
-                res, J = flags == 0 ? (NLLSsolver.computeresidual(c, vars...), zeros(0, 0)) : NLLSsolver.computeresjac(flags, c, vars...)
-                if data                                      # min ‖J δ − (−res)‖²: the data's linearization
-                    n += length(res); rr += sum(abs2, res)
-                    flags == 0 && continue
-                    G[cols, cols] .+= J' * J; h[cols] .-= J' * res
-                else                                         # ‖J_p δ − (−res_p)‖²: the unit-weight smoothness's
-                    flags == 0 && continue
-                    Q[cols, cols] .+= J' * J; q[cols] .-= J' * res
-                end
-            end
-        end
-    end
-    sel = VgtkEstimation.gcv_select(VgtkEstimation.gcv_curve(G, h, rr, Q, q, n), VgtkCore.penalty_scale(ϕ², count(interior), unit.m̄))
+    G, h, rr, n = data.G, data.h, data.S, data.nrows      # min ‖J δ − (−res)‖²: the data's linearization
+    Q, q = smooth_rows.G, smooth_rows.h                    # ‖J_p δ − (−res_p)‖²: the unit-weight smoothness's
+    ncol = size(G, 1)
+    sel = _gcv_selection(VgtkEstimation.gcv_curve(G, h, rr, Q, q, n), VgtkCore.penalty_scale(ϕ², count(interior), unit.m̄), alg)
     smooth = grid_smoothness(sm, lens, ϕ², interior; weight = sel.β)
     return smooth, (; sel..., kind = smoothness_type(sm), n_observations = n, n_columns = ncol,
                    linearization = "the grid's free patch blocks at the start (Gauss-Newton of the per-tile data; other blocks held)")

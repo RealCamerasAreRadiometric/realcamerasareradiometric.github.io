@@ -1,4 +1,14 @@
-docs-pass: 60aab7bf2b7c7ee2e65f49d9cb72968a93534213
+docs-pass: c7adf1d
+landing: site/ of this repository (site/src/index.md, deployed by the Site workflow with the package manual under /docs/)
+
+# RadiometricCamera 0.4.0 (CauRegistry) on the Core 0.14 stack — at c7adf1d
+
+The pages and docstrings follow the port and audits 3–6 (`draws([T,] sampler, …)`, `all_parts!`, the started problem
+through `init(…).cache.prob`, IO's frame-leading camera body, no stubs for the names moved to VisualRadiometryToolkitCore,
+`_RC_DEFAULTS`); gated green at b2e1e17 (docs build 14123, suite 14119 with its `docs`, `readme`, `naming` and argorder
+items), and re-gated at this commit with the merged release set (main's 0.3.0 merged, its fixes ported).
+
+# (previous record) docs-pass: 60aab7bf2b7c7ee2e65f49d9cb72968a93534213
 landing: site/ of this repository (site/src/index.md, deployed by the Site workflow with the package manual under /docs/): the install paragraph (General, no registry add), the example's `using CUDA`, `sz`, `CameraCalibrationMat(412.0, sz)` and the keyword camera changed in this pass
 
 # RadiometricCamera 0.3.0 docs pass (julia-docs-pass), on the release tree; the first General registration

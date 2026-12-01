@@ -18,8 +18,9 @@
 # bootstrap. Only the cells enough fit, validation and test photographs cover are scored.
 # =============================================================================
 using RadiometricCamera
-using RadiometricCamera: chart, compute_mask, draws, focus, inside, photo_file, residuals,
-                         world_ray
+using RadiometricCamera: compute_mask, draws, photo_file, texel_weights
+using VisualGeometryToolkitCore: chart, residuals                  # Core's (RC adds methods to them)
+using VisualRadiometryToolkitCore: focus, inside, world_ray        # the radiometric layer's
 const RC = RadiometricCamera
 import VisualGeometryToolkitCore as VgtkCore
 import VisualRadiometryToolkitCore as VrtkCore
@@ -42,8 +43,18 @@ using CairoMakie: Makie
 
 "The blur models compared: the calibration's camera as it is, and the chief ray alone."
 const TEXTURE_VARIANTS = ("learned", "pinhole")
-"The tables of a texture config of record (configs/experiments/texture_recovery_<set>.toml)."
-const TEXTURE_TABLES = ("experiment", "inputs", "prepare", "upstream", "poses", "texture", "report", "figures", "render", "folds", "compare", "bands")
+"The tables of a texture config of record (configs/experiments/texture_recovery_<set>.toml), at its current version (`TEXTURE_CONFIG_VERSIONS`)."
+const TEXTURE_TABLES = ("experiment", "inputs", "prepare", "upstream", "poses", "texture", "cgls", "report", "figures", "render", "folds", "compare", "bands")
+"""The texture config's versioned converter (Core's `ConfigVersions`): version 1 held the CGLS's stops in `[texture]` as
+`cgls_max_iter` and `cgls_rtol`; version 2 holds them in the solver's table, `[cgls.stops]` (`max_iter`, `rtol`: Core's
+`ToleranceStops`, the table rule's `[<algorithm>.stops]`)."""
+const TEXTURE_CONFIG_VERSIONS = VgtkCore.ConfigVersions("RadiometricCamera experiments: texture_recovery",
+    VgtkCore.ConfigMigration(; tables = ["experiment", "inputs", "prepare", "upstream", "poses", "texture", "report", "figures", "render", "folds",
+                                         "compare", "_locations"],
+                             renames = ["texture.cgls_max_iter" => "cgls.stops.max_iter", "texture.cgls_rtol" => "cgls.stops.rtol"]);
+    tables = [TEXTURE_TABLES..., "_locations"])
+"The keys of `[cgls.stops]`: Core's `ToleranceStops` of the page's CGLS solves."
+const TEXTURE_CGLS_STOPS_KEYS = ("max_iter", "rtol")
 """The optional tables of a texture config: the rotation of the split (`[folds]`), the comparison of page runs (`[compare]`) and the
 paper's figure (`[bands]`: the driver's stage bands, which checks the table — scripts/texture_recovery.jl `check_bands_table`)."""
 const TEXTURE_OPTIONAL_TABLES = ("folds", "compare", "bands")
@@ -58,8 +69,8 @@ const TEXTURE_UPSTREAM_KEYS = ("refinement", "case", "state", "images")
 sheet (an input of stage init), and `find_boards`, BlobBoards' own `[find_boards]` table (its pose arm: `[poses.find_boards.geometry]
 type = "pose"`)."""
 const TEXTURE_POSES_KEYS = ("images", "board_design", "board", "find_boards")
-"The keys of `[texture]`: the split, the cells, the sampling, the CGLS, the coverage a cell needs, the start, the pinhole, the regions, the penalty weights."
-const TEXTURE_KEYS = ("split_every", "cell_mm", "pixel_fraction", "cgls_max_iter", "cgls_rtol", "min_fit_views", "min_val_views", "min_test_views",
+"The keys of `[texture]`: the split, the cells, the sampling, the coverage a cell needs, the start, the pinhole, the regions, the penalty weights."
+const TEXTURE_KEYS = ("split_every", "cell_mm", "pixel_fraction", "min_fit_views", "min_val_views", "min_test_views",
                       "min_pixels", "start", "pinhole_r_m", "seed", "centre_rho", "edge_rho", "regularization_weights")
 "The keys of `[report]`: the scoring block, the bootstrap draws and their seed."
 const TEXTURE_REPORT_KEYS = ("block_mm", "bootstrap", "seed")
@@ -81,12 +92,14 @@ The texture config of record, every table and key checked (`load_driver_config` 
 one `[prepare.<set>]` (the texture photographs, its `raw` an input of stage prepare); `[upstream]` a case of the refinement config it names
 (`load_radiometric_refinement_config`), on that case's photographs; `[poses]` the photographs and the board's design (stage detect), the sheet (stage init) and the
 pose arm (BlobBoards' `[find_boards]` table, `geometry.type = "pose"`; the retired keys refused by name); `[texture]` (`TEXTURE_KEYS`) with its numbers in range — `split_every` ≥ 3, `cell_mm` > 0, 0 < `pixel_fraction` ≤ 1,
-`cgls_max_iter` ≥ 1, 0 < `cgls_rtol` < 1, the `min_*` counts, a finite `start`, `pinhole_r_m` > 0, 0 ≤ `centre_rho` < `edge_rho` ≤ 1,
-`regularization_weights` positive and strictly increasing; `[report]` (`TEXTURE_REPORT_KEYS`); every `[figures.<name>]` of a known
-`kind` with that kind's keys; `[render]`.
+the `min_*` counts, a finite `start`, `pinhole_r_m` > 0, 0 ≤ `centre_rho` < `edge_rho` ≤ 1,
+`regularization_weights` positive and strictly increasing; `[cgls.stops]` (`TEXTURE_CGLS_STOPS_KEYS`, [`cgls_stops`](@ref)): `max_iter` ≥ 1,
+0 < `rtol` < 1; `[report]` (`TEXTURE_REPORT_KEYS`); every `[figures.<name>]` of a known
+`kind` with that kind's keys; `[render]`. Read through `TEXTURE_CONFIG_VERSIONS` (a version-1 file's `[texture] cgls_max_iter`,
+`cgls_rtol` are `[cgls.stops]`).
 """
 function load_texture_recovery_config(path::AbstractString)
-    c = load_driver_config(path, "texture_recovery"; tables = TEXTURE_TABLES)
+    c = load_driver_config(path, "texture_recovery"; tables = TEXTURE_TABLES, versions = TEXTURE_CONFIG_VERSIONS)
     for t in TEXTURE_TABLES
         t in TEXTURE_OPTIONAL_TABLES && !haskey(c, t) && continue
         haskey(c, t) && c[t] isa AbstractDict && !isempty(c[t]) || throw(ArgumentError("$path: no [$t] table"))
@@ -120,8 +133,6 @@ function load_texture_recovery_config(path::AbstractString)
     _check(_is_count(s["split_every"]) && s["split_every"] >= 3, "$w split_every = $(repr(s["split_every"])): an integer ≥ 3 (a test, a validation and at least one fit photograph per cycle)")
     _check(_is_number(s["cell_mm"]) && s["cell_mm"] > 0, "$w cell_mm = $(repr(s["cell_mm"])): a positive length (mm)")
     _check(_is_number(s["pixel_fraction"]) && 0 < s["pixel_fraction"] <= 1, "$w pixel_fraction = $(repr(s["pixel_fraction"])): in (0, 1]")
-    _check(_is_count(s["cgls_max_iter"]) && s["cgls_max_iter"] >= 1, "$w cgls_max_iter = $(repr(s["cgls_max_iter"])): an integer ≥ 1")
-    _check(_is_number(s["cgls_rtol"]) && 0 < s["cgls_rtol"] < 1, "$w cgls_rtol = $(repr(s["cgls_rtol"])): in (0, 1)")
     for k in ("min_fit_views", "min_val_views", "min_test_views", "min_pixels", "seed")
         _check(_is_count(s[k]), "$w $k = $(repr(s[k])): an integer ≥ 0")
     end
@@ -132,6 +143,11 @@ function load_texture_recovery_config(path::AbstractString)
     rw = s["regularization_weights"]
     _check(rw isa AbstractVector && !isempty(rw) && all(x -> _is_number(x) && x > 0, rw) && issorted(rw; lt = <=),
            "$w regularization_weights = $(repr(rw)): positive finite weights, strictly increasing")
+    g = get(c["cgls"], "stops", nothing); w = "$path [cgls.stops]"
+    g isa AbstractDict || throw(ArgumentError("$w: the page's CGLS stops, a table (max_iter, rtol)"))
+    VgtkCore.check_keys(c["cgls"], ("stops",), "$path [cgls]"); check_required_keys(g, TEXTURE_CGLS_STOPS_KEYS, w)
+    _check(_is_count(g["max_iter"]) && g["max_iter"] >= 1, "$w max_iter = $(repr(g["max_iter"])): an integer ≥ 1")
+    _check(_is_number(g["rtol"]) && 0 < g["rtol"] < 1, "$w rtol = $(repr(g["rtol"])): in (0, 1)")
     if haskey(c, "folds")
         f = c["folds"]; w = "$path [folds]"; check_required_keys(f, TEXTURE_FOLDS_KEYS, w)
         _check(_is_count(f["rotations"]) && 2 <= f["rotations"] <= c["texture"]["split_every"],
@@ -263,7 +279,7 @@ end
 
 The board's frame on the sheet's page: the rigid map (VisualGeometryToolkitCore's `EuclideanMap`, mm) from BlobBoards' `:world` frame
 of the board (`blobs(bundle, :world)`: centred, y up, z = 0, in the bundle's blob order) to the page's (mm from the design's top-left
-corner, x right, y down, z = 0 — `page_frame`'s, in mm): Estimation's least-squares `fit_rigid_alignment` of the board's blobs onto the
+corner, x right, y down, z = 0 — `page_frame`'s, in mm): Estimation's least-squares `ReweightedLeastSquares` (its class default: one solve) on `EuclideanMap{3}` of the board's blobs onto the
 sheet's blob table (`read_sheet`, by blob index), and its per-blob residuals (mm). The y flip is the rotation by π about x.
 """
 function board_page_map(bundle, sheet)
@@ -272,8 +288,8 @@ function board_page_map(bundle, sheet)
     length(idx) >= 3 || throw(ArgumentError("board_page_map: the sheet holds $(length(idx)) of the board's $(length(W)) blobs (≥ 3, not collinear)"))
     pairs = [SVector(Float64(VgtkCore.centroid(W[j])[1]), Float64(VgtkCore.centroid(W[j])[2]), 0.0) => SVector(sheet.blobs[j][1], sheet.blobs[j][2], 0.0)
              for j in idx]
-    fit = VgtkEstimation.fit_rigid_alignment(pairs)
-    return (; map = VgtkCore.estimate(fit), residuals_mm = fit.metadata.residuals)
+    fit = VgtkCore.solve(VgtkCore.EstimationProblem(VgtkCore.EuclideanMap{3}, pairs), VgtkEstimation.ReweightedLeastSquares())
+    return (; map = fit.u, residuals_mm = fit.metadata.residuals)
 end
 
 """
@@ -295,11 +311,11 @@ function sheet_poses(finder, photos; page, log = println)
         VgtkCore.Size2(size(img, 2), size(img, 1)) == VgtkCore.extent(camera) ||
             throw(ArgumentError("sheet_poses: $path is $(size(img, 2)) × $(size(img, 1)) pixels, not the camera's sensor $(VgtkCore.extent(camera))"))
         acc = BlobBoards.find_boards(finder.features, finder.network, img; board_bundles = finder.bundles, config = finder.config, device = finder.device)
-        i = findfirst(a -> a[1] == finder.board.uid, acc)
+        i = findfirst(a -> a.first == finder.board.uid, acc)          # uid => FoundBoard
         if i === nothing
             log("  $name: BlobBoards accepts no pose of board $(finder.board.uid) — left out"); continue
         end
-        _, E, _, cs = acc[i]
+        found = acc[i].second; E = found.fit.u; cs = found.correspondences   # the board's fit (its pose) and its scored set
         T = VgtkCore.ustrip(VgtkCore.m, VgtkCore.with_unit(E ∘ inv(page), VgtkCore.mm))   # page (m) → camera (m)
         R = SMatrix{3, 3, Float64}(VgtkCore.rotation(T)); t = SVector{3, Float64}(VgtkCore.translation(T))
         r = Float64[]; ang = Float64[]; nn = 0
@@ -308,7 +324,7 @@ function sheet_poses(finder, photos; page, log = println)
             b = VgtkCore.centroid(src); p = SVector{2, Float64}(VgtkCore.centroid(dst))
             Xc = R * VgtkCore.ustrip.(VgtkCore.m, page(SVector(Float64(b[1]), Float64(b[2]), 0.0)) .* VgtkCore.mm) + t
             f = VgtkCore.backproject(camera, p); all(isfinite, f) && push!(ang, angle_between(normalize(Xc), normalize(SVector{3, Float64}(f))))
-            q = RC._project_from(camera, [SVector{3, Float64}(Xc)], [p])[1]
+            q = RC.project_points(camera, [SVector{3, Float64}(Xc)], [p])[1]
             all(isfinite, q) ? (push!(r, norm(q - p)); push!(XY, p)) : (nn += 1)
         end
         nan += nn; append!(allr, r)
@@ -330,8 +346,8 @@ function write_poses(path::AbstractString, views, allr, XY, nan; W::Integer, H::
     per = [Dict{String, Any}("view" => v.view, "R_world_to_camera" => collect(vec(Matrix(v.R))), "t_world_to_camera" => collect(v.t),
                              "blobs" => v.blobs, "median_px" => v.median_px, "rms_px" => v.rms_px, "bearing_median_mrad" => v.bearing_median_mrad,
                              "bearing_p90_mrad" => v.bearing_p90_mrad, "camera_distance_m" => v.camera_distance_m) for v in views]
-    VgtkIO.write_record(path, Dict{String, Any}("schema" => EXPERIMENT_RECORD_SCHEMAS.texture_poses, "label" => label, "views" => length(views), "all" => residual_summary(allr), "centre" => residual_summary(allr[ρ .< centre_rho]),
-                                       "edge" => residual_summary(allr[ρ .> edge_rho]), "centre_rho" => centre_rho, "edge_rho" => edge_rho,
+    VgtkIO.write_record(path, Dict{String, Any}("schema" => EXPERIMENT_RECORD_SCHEMAS.texture_poses, "label" => label, "views" => length(views), "all" => residual_statistics(allr), "centre" => residual_statistics(allr[ρ .< centre_rho]),
+                                       "edge" => residual_statistics(allr[ρ .> edge_rho]), "centre_rho" => centre_rho, "edge_rho" => edge_rho,
                                        "not_projected" => nan, "per_view" => per); allownan = true)
     return path
 end
@@ -359,13 +375,13 @@ function image_circle_of(camera::RC.RadiometricCameraModel)
 end
 
 """
-    sheet_scene(camera::CalibratedCamera, target, sheet, design_png, images_dir, poses, W, H; characterisation = nothing) -> NamedTuple
+    sheet_scene(camera::CalibratedCamera, target, sheet, design_png, images_dir, poses, W, H; characterization = nothing) -> NamedTuple
 
 The photographs in `images_dir` (`photo_file` of each pose's name) are read through RadiometricCamera's ONE entry point under the
-camera's own observation model (`photo_set(camera, files; characterisation)`, `sample_pixels`; owner 2026-11-15: a camera predicts
+camera's own observation model (`photo_set(camera, files; characterization)`, `sample_pixels`; owner 2026-11-15: a camera predicts
 only photographs read as it was calibrated): a camera calibrated on RAW photosites under a sensor record reads the RAW photographs at
 their green photosites on the raw grid under that record — its black (the dark of the exposure), its defects masked —, the
-`characterisation` the record's location (its sha256 checked against the camera's); a camera of decoded images their pixels, the
+`characterization` the record's location (its sha256 checked against the camera's); a camera of decoded images their pixels, the
 green channel. Another record, another kind of photograph, a frame the record does not describe: refused. No flag chooses.
 
 What the page solve shares: the photographs (the `camera` — a `RadiometricCameraModel`, central — at the `poses`, camera → world)
@@ -374,18 +390,18 @@ printed-edge parameters: the calibration board's warping is never evaluated on t
 render settings (the calibration's own, `camera.settings`: the quadrature), the design (`design_png`, the green channel, as a `TW × TH` matrix [x, y]) and its texel size.
 """
 function sheet_scene(cc::RC.CalibratedCamera, target, sheet, design_png::AbstractString, images_dir::AbstractString, poses, W::Integer, H::Integer;
-                     characterisation::Union{Nothing, AbstractString} = nothing)
+                     characterization::Union{Nothing, AbstractString} = nothing)
     isempty(poses) && throw(ArgumentError("sheet_scene: no poses"))
     cc.observation.channel in (:G, :RGB) ||
         throw(ArgumentError("sheet_scene: the page solve observes the green channel; the camera was calibrated on $(cc.observation.channel) alone"))
     camera = cc.model; settings = cc.settings
     𝐨, 𝐮, 𝐯, _ = page_frame(sheet.page_w, sheet.page_h)
     names = [String(p[1]) for p in poses]
-    photos = RC.photo_set(cc, [RC.photo_file(images_dir, n) for n in names]; characterisation)   # THE entry point, the camera's own model
+    photos = RC.photo_set(cc, [RC.photo_file(images_dir, n) for n in names]; characterization)   # THE entry point, the camera's own model
     cam_poses = [EuclideanMap(SMatrix{3, 3, Float64}(R'), SVector{3, Float64}(-R' * t); check = false) for (_, R, t) in poses]   # camera → world
-    bd = RC.TexturedTarget(𝐨, 𝐮, 𝐯, fill(0.5, 4, 4, 3); facing = cam_poses[1].t)
-    surf = RC.TargetState(; h = zero(target.warping), edge = RC.edge_parameters(target.radiometry))
-    board = RC.with_state(bd, surf); rays = RC.BoardRays(board)
+    bd = VrtkCore.with_facing(VrtkCore.TexturedTarget(𝐨, 𝐮, 𝐯, fill(0.5, 4, 4, 3)), cam_poses[1].t)
+    surf = VrtkCore.TargetState(; h = zero(target.warping), edge = RC.edge_parameters(target.radiometry))
+    board = VrtkCore.with_state(bd, surf); rays = VrtkCore.BoardRays(board)
     img = VgtkFeatures.load_linear_image(design_png); TH, TW = size(img, 1), size(img, 2)
     design = Matrix{Float64}(permutedims(Float64.(img[:, :, 2])))                           # [x, y]
     page_mm = (1e3 * sheet.page_w, 1e3 * sheet.page_h); tex_mm = page_mm[1] / TW
@@ -443,9 +459,9 @@ function sample_pixels(ctx, k::Integer, external; fraction::Real, seed::Integer,
     rng = StableRNG(seed + k); px = NTuple{4, Float64}[]
     for (u, v) in RC.masked_pixels(mask)
         rand(rng) < fraction || continue
-        o, d = RC.world_ray(ctx.camera, ctx.poses[k], RC.𝐩_of_pixel(u, v), SVector(0.0, 0.0, 0.0)); sr, 𝐱 = RC.intersect_board(ctx.rays, o, d)
+        o, d = VrtkCore.world_ray(ctx.camera, ctx.poses[k], VrtkCore.sensor_position(u, v), SVector(0.0, 0.0, 0.0)); sr, 𝐱 = VrtkCore.intersect_board(ctx.rays, o, d)
         (isfinite(sr) && sr > 0) || continue
-        𝐛 = RC.chart(ctx.bd, 𝐱); push!(px, (u, v, 𝐛[1] * ctx.page_mm[1], 𝐛[2] * ctx.page_mm[2]))
+        𝐛 = VgtkCore.chart(ctx.bd, 𝐱); push!(px, (u, v, 𝐛[1] * ctx.page_mm[1], 𝐛[2] * ctx.page_mm[2]))
     end
     # a photosite's one value (and, uncertain, its 1/σ); a decoded photograph's linear green — RC's masked_observations, channel G
     values, weights, _ = RC.masked_observations(plane, [(Int(p[1]), Int(p[2])) for p in px]; channel = 2)
@@ -474,7 +490,7 @@ row_weights(weights::AbstractVector, groups, n::Integer) =
 
 "The record of a page solve's row weighting (`row_weights`): as measured, or whitened by the sensor record's variance law."
 weighting_record(::RC.Unweighted) = "as measured (a plain observation: unweighted rows)"
-weighting_record(::AbstractVector) = "whitened: each row and its value times 1/σ, σ² the sensor record's variance law at the photosite (RC's masked_observations, _whiten)"
+weighting_record(::AbstractVector) = "whitened: each row and its value times 1/σ, σ² the sensor record's variance law at the photosite (RC's masked_observations, weighted_rows)"
 
 "The sensor record a photo set's observation model states: its sha256, or nothing (no record)."
 sensor_record_sha256(s::RC.SensorRecord) = s.sha256
@@ -511,85 +527,8 @@ end
 
 # ---- the rows: every pixel's footprint over the page's texels ------------------------------------------------------------------------
 
-"""
-    texel_weights(𝐛, TW, TH) -> ((texel, weight) × 4) or nothing
-
-The bilinear weights of the page position `𝐛` (∈ [0, 1]², the design's chart) over the `TW × TH` texels (texel `(i, j)` is column
-`(j − 1) TW + i`, x fastest): Core's `bilinear_weights` (the half-texel chart of `bilinear_sample`), the position strictly inside the
-texel centres' grid, `nothing` otherwise (Core's clamp would extend the edge; a footprint off the grid is dropped).
-"""
-@inline function texel_weights(𝐛, TW::Integer, TH::Integer)
-    uv = SVector(𝐛[1], 𝐛[2])
-    VgtkCore.is_inside_texel_centres(uv, (TW, TH)) || return nothing
-    i, j, fx, fy = VgtkCore.bilinear_weights(uv, (TW, TH))
-    tid(a, b) = (b - 1) * TW + a
-    return ((tid(i, j), (1 - fx) * (1 - fy)), (tid(i + 1, j), fx * (1 - fy)), (tid(i, j + 1), (1 - fx) * fy), (tid(i + 1, j + 1), fx * fy))
-end
-
-"""
-    _FootprintAt(view, board, st, vig, TW, TH, cols, vals)
-
-The blur row of a sampled pixel `(q, u, v)` (`q` its index in the launch) under `view`, the renderer's quadrature: for every sensor
-sample and every aperture-disc sample the ray `world_ray`, its intersection with the sheet and the bilinear texels there
-(`texel_weights`), weighted by the sensor and aperture weights and accumulated per texel in sample order, normalised to a sum of 1 and
-scaled by the chief ray's vignetting `V(𝐩)` (a pixel's model is I = V · Σ w x). Its `n` distinct texels go into the first `n` of the
-`_footprint_slots(st)` slots from `(q − 1) · slots + 1` of `cols` (the texel, ascending) and `vals` (its weight); returns
-`n`, or 0 when a sample misses the sheet or the grid (the pixel is dropped). A functor of Core's `pointwise!`: one KernelAbstractions
-kernel on every backend, the CPU's included.
-"""
-struct _FootprintAt{V, S, T, G, C, W}
-    view::V
-    board::S
-    st::T
-    vig::G
-    TW::Int32
-    TH::Int32
-    cols::C
-    vals::W
-end
-Adapt.@adapt_structure _FootprintAt
-"The slots of a pixel's blur row: 4 bilinear texels per sensor sample × aperture-disc sample of the render settings `st` (its most distinct texels)."
-_footprint_slots(st) = 4 * length(st.sensor) * RC.n_disc(st.aperture)
-@inline function (f::_FootprintAt)(q::Int32, u::Int32, v::Int32)
-    st, view = f.st, f.view
-    bd = f.board; rays = RC.BoardRays(f.board)
-    TW, TH = Int(f.TW), Int(f.TH)
-    base = (Int(q) - 1) * _footprint_slots(st); n = 0; tot = 0.0
-    @inbounds for ks in 1:length(st.sensor)
-        𝐩 = RC.𝐩_sample(st.sensor, ks, Int(u), Int(v)); rs = view.r; sw = st.sensor.weights[ks]
-        for la in 1:RC.n_disc(st.aperture)
-            𝐚 = RC.𝐚_sample(st.aperture, la, rs)
-            o, d = RC.world_ray(view, 𝐩, 𝐚); sr, 𝐱 = RC.intersect_board(rays, o, d)
-            (isfinite(sr) && sr > 0) || return Int32(0)
-            tw = texel_weights(RC.chart(bd, 𝐱), TW, TH); tw === nothing && return Int32(0)
-            w = sw * RC.𝐚_weight(st.aperture, la, rs)
-            for (t, b) in tw                                           # the texel's slot (a linear search of the ≤ n so far), or a new one
-                c = Int32(t); i = base + 1
-                while i <= base + n && f.cols[i] != c
-                    i += 1
-                end
-                if i > base + n
-                    n += 1; f.cols[i] = c; f.vals[i] = 0.0
-                end
-                f.vals[i] += w * b
-            end
-            tot += w
-        end
-    end
-    tot > 0 || return Int32(0)
-    V = f.vig(RC.𝐩_of_pixel(Int(u), Int(v)))
-    @inbounds for i in (base + 1):(base + n)
-        f.vals[i] = V * (f.vals[i] / tot)
-    end
-    @inbounds for i in (base + 2):(base + n)                              # the row's texels ascending: the order of a sparse operator's row
-        c = f.cols[i]; x = f.vals[i]; j = i - 1
-        while j > base && f.cols[j] > c
-            f.cols[j + 1] = f.cols[j]; f.vals[j + 1] = f.vals[j]; j -= 1
-        end
-        f.cols[j + 1] = c; f.vals[j + 1] = x
-    end
-    return Int32(n)
-end
+# a pixel's footprint over the page's texels: RadiometricCamera's `texel_weights`, `texture_footprint_slots` and `texture_footprints!`
+# (the kernel on the kernels' View, which stays RC's)
 
 "The indices of `rows_px` (`(k, u, v)` each) by photograph `k`, each in order."
 function rows_by_photograph(rows_px)
@@ -602,7 +541,7 @@ end
 
 # The page's operators are built where the rows are computed (owner 2026-11-20: as the calibration's normal equations, nothing of
 # the system's construction on the host). The footprint kernel leaves each sampled pixel's texels in its slots, ascending; the rows
-# are compacted, selected, weighted and transposed by row-parallel kernels (Core's `_launch_rows!`: a work item per row, no atomics)
+# are compacted, selected, weighted and transposed by row-parallel kernels (RadiometricCamera's `launch_rows!`, one launch of Core's `pointwise!`: a work item per row, no atomics)
 # and one device sort of the entries' keys, into Core's `CSRMatrix`es — the arrays Core's `PenalizedOperator` holds. The entries and
 # their order are the host assembly's (`sparse(I, J, V)` of the same slots, then Core's upload), so the solves are the same numbers.
 
@@ -614,10 +553,10 @@ Base.@propagate_inbounds function _gather_row!(valout, i, colout, dst, src, cnt,
     end
     return nothing
 end
-# Row `i`'s entries times its weight `w[i]` (RC's one weighting, `_whiten`: the same product as its sparse row scaling).
+# Row `i`'s entries times its weight `w[i]` (RC's one weighting, `weighted_rows`: the same product as its sparse row scaling).
 Base.@propagate_inbounds function _weight_row!(nzval, i, rowptr, w)
     for e in rowptr[i]:(rowptr[i + 1] - 1)
-        nzval[e] = RC._whiten(w, i, nzval[e])
+        nzval[e] = RC.weighted_rows(w, i, nzval[e])
     end
     return nothing
 end
@@ -668,7 +607,7 @@ function csr_rows(C::VgtkCore.CSRMatrix, sel::AbstractVector{<:Integer}; device)
     cnt = C.rowptr[seld .+ 1] .- 1 .- src
     ptr = _row_pointers(cnt, device); nz = n == 0 ? 0 : Int(sum(cnt))
     colval = VgtkCore.KA.zeros(device, Int, nz); nzval = VgtkCore.KA.zeros(device, Float64, nz)
-    VgtkCore._launch_rows!(_gather_row!, nzval, n, colval, ptr .- 1, src, cnt, C.colval, C.nzval)
+    RadiometricCamera.launch_rows!(_gather_row!, nzval, n, colval, ptr .- 1, src, cnt, C.colval, C.nzval)
     return VgtkCore.CSRMatrix(n, C.n, ptr, colval, nzval)
 end
 
@@ -682,13 +621,13 @@ entries' keys on the device, the rest row-parallel kernels (no atomics, so the r
 function csr_transpose(C::VgtkCore.CSRMatrix; device)
     nz = length(C.nzval)
     keys = VgtkCore.KA.zeros(device, Int, nz); rows = VgtkCore.KA.zeros(device, Int, nz)
-    VgtkCore._launch_rows!(_transpose_keys!, keys, C.m, C.rowptr, C.colval, nz)
-    VgtkCore._launch_rows!(_entry_rows!, rows, C.m, C.rowptr)
+    RadiometricCamera.launch_rows!(_transpose_keys!, keys, C.m, C.rowptr, C.colval, nz)
+    RadiometricCamera.launch_rows!(_entry_rows!, rows, C.m, C.rowptr)
     sort!(keys)
     colval = VgtkCore.KA.zeros(device, Int, nz); nzval = VgtkCore.KA.zeros(device, Float64, nz)
-    VgtkCore._launch_rows!(_transposed_entry!, nzval, nz, colval, keys, nz, rows, C.nzval)
+    RadiometricCamera.launch_rows!(_transposed_entry!, nzval, nz, colval, keys, nz, rows, C.nzval)
     ptr = VgtkCore.KA.zeros(device, Int, C.n + 1)
-    VgtkCore._launch_rows!(_column_start!, ptr, C.n + 1, keys, nz)
+    RadiometricCamera.launch_rows!(_column_start!, ptr, C.n + 1, keys, nz)
     return VgtkCore.CSRMatrix(C.n, C.m, ptr, colval, nzval)
 end
 
@@ -699,26 +638,25 @@ host_sparse(C::VgtkCore.CSRMatrix) =
 """
     page_footprints(ctx, rows_px, camera, groups; device) -> (; A, kept)
 
-The blur rows (`_FootprintAt`) of every sampled pixel `rows_px[q] = (k, u, v)` of `camera` (a `RadiometricCameraModel`: the blur model,
+The blur rows (RadiometricCamera's `texture_footprints!`) of every sampled pixel `rows_px[q] = (k, u, v)` of `camera` (a `RadiometricCameraModel`: the blur model,
 `variant_camera`) at photograph `k`'s pose `ctx.poses[k]`, on `device` and kept there: one footprint kernel per photograph (`groups`,
 `rows_by_photograph`; Core's `pointwise!` on `OnBackend`), its slots compacted by a gather kernel. `A` is Core's `CSRMatrix` of
 `length(rows_px)` rows in `rows_px` order over the page's `TW · TH` texels, each row's texels ascending (a texel its samples share
 summed); a pixel with a sample off the sheet is dropped: an empty row, `kept[q]` false.
 """
 function page_footprints(ctx, rows_px, camera::RC.RadiometricCameraModel, groups::AbstractDict{<:Integer, <:AbstractVector{<:Integer}}; device)
-    N = _footprint_slots(ctx.sett); nT = ctx.TW * ctx.TH; KA = VgtkCore.KA
+    N = RC.texture_footprint_slots(ctx.sett); nT = ctx.TW * ctx.TH; KA = VgtkCore.KA
     order = Int[]; cnts = Any[]; cols = Any[]; vals = Any[]
     for k in sort!(collect(keys(groups)))
         qs = groups[k]; m = length(qs)
         m == 0 && continue
         slot_cols = KA.zeros(device, Int32, N * m); slot_vals = KA.zeros(device, Float64, N * m); n = KA.zeros(device, Int32, m)
-        f = _FootprintAt(RC.View(ctx.poses[k], camera), ctx.board, ctx.sett, camera.vignetting, Int32(ctx.TW), Int32(ctx.TH), slot_cols, slot_vals)   # the kernel's view: the camera at pose k
-        VgtkCore.pointwise!(f, n, Adapt.adapt(device, Int32.(1:m)), Adapt.adapt(device, Int32[rows_px[q][2] for q in qs]),
-                            Adapt.adapt(device, Int32[rows_px[q][3] for q in qs]); exec = VgtkCore.OnBackend(device))
+        RC.texture_footprints!(n, slot_cols, slot_vals, camera, ctx.poses[k], ctx.board, ctx.sett, (ctx.TW, ctx.TH),
+                               Adapt.adapt(device, Int32[rows_px[q][2] for q in qs]), Adapt.adapt(device, Int32[rows_px[q][3] for q in qs]); device)
         KA.synchronize(device)
         cnt = Int.(n); dst = cumsum(cnt) .- cnt; nz = Int(sum(cnt))
         colk = KA.zeros(device, Int, nz); valk = KA.zeros(device, Float64, nz)
-        VgtkCore._launch_rows!(_gather_row!, valk, m, colk, dst, Adapt.adapt(device, collect(0:N:(N * (m - 1)))), cnt, slot_cols, slot_vals)
+        RadiometricCamera.launch_rows!(_gather_row!, valk, m, colk, dst, Adapt.adapt(device, collect(0:N:(N * (m - 1)))), cnt, slot_cols, slot_vals)
         append!(order, qs); push!(cnts, cnt); push!(cols, colk); push!(vals, valk)
     end
     length(order) == length(rows_px) || throw(ArgumentError("page_footprints: the groups hold $(length(order)) of the $(length(rows_px)) sampled pixels"))
@@ -751,15 +689,15 @@ function page_rows(ctx, rows_px, camera::RC.RadiometricCameraModel, blocks::Name
 end
 
 """
-    fit_operator(A, rows, w, D; device) -> PenalizedOperator
+    texture_operator(A, rows, w, D; device) -> PenalizedOperator
 
 Core's `PenalizedOperator` of the fit rows `rows` of the page's device rows `A` (`page_footprints`) under their weights `w` (RC's one
 weighting: `Unweighted()`, or 1/σ per fit row) and the penalty operator `D` (a host sparse matrix, uploaded): the rows selected,
 weighted and transposed on `device` (`csr_rows`, `csr_transpose`) — the arrays Core's constructor makes from the host matrix.
 """
-function fit_operator(A::VgtkCore.CSRMatrix, rows::AbstractVector{<:Integer}, w, D::SparseMatrixCSC; device)
+function texture_operator(A::VgtkCore.CSRMatrix, rows::AbstractVector{<:Integer}, w, D::SparseMatrixCSC; device)
     Af = csr_rows(A, rows; device)
-    w isa RC.Unweighted || VgtkCore._launch_rows!(_weight_row!, Af.nzval, Af.m, Af.rowptr, Adapt.adapt(device, Vector{Float64}(w)))
+    w isa RC.Unweighted || RadiometricCamera.launch_rows!(_weight_row!, Af.nzval, Af.m, Af.rowptr, Adapt.adapt(device, Vector{Float64}(w)))
     pen = VgtkCore.PenalizedOperator(SparseMatrixCSC{Float64, Int}(undef, 0, size(D, 2)), D; device)       # the penalty's two operators, Core's upload
     return VgtkCore.PenalizedOperator(Af, csr_transpose(Af; device), pen.D, pen.Dt, pen.device)
 end
@@ -767,30 +705,41 @@ end
 # ---- the solve: Core's CGLS on the page, on the host or the device -----------------------------------------------------------------
 
 """
-    page_solves(op, b, x0; scale, weights, rtol, maxit) -> (; main, reg)
+    page_solves(op, b, x0; scale, weights, stops) -> (; main, reg)
 
-The page's textures by Core's `cgls` on the penalized operator `op` (Core's `PenalizedOperator` of the fit rows and the first
+The page's textures by Core's `CGLS()` on the penalized least squares of the operator `op` (Core's `PenalizedOperator` of the fit rows and the first
 differences, `difference_rows((TW, TH), 1)`, on its device): `main` the unregularised one (penalty weight 0) and `reg[k]` the one of
 `min ‖A x − b‖² + λ_k ‖∇x‖²` for every β of `weights`, `λ_k = β_k · scale` (`scale` Core's `penalty_scale` of the fit rows' energy, the
-texels and the operator's mean positive eigenvalue, so β is the stack's normalized weight), each `(; x, iterations, converged, relres)`
-with `x` on the host. `x0` the start; Core's stopping rule (relative to the normal equations' right-hand side). A regularised solve
-is Jacobi-preconditioned by the normal matrix's diagonal `diag(AᵀA) + λ diag(DᵀD)` (`column_sumsq`; Core's `diagonal`), the
+texels and the operator's mean positive eigenvalue, so β is the stack's normalized weight), each the solve's `FitResult` as it comes back
+(`u` the texture on `op`'s device, `stats.nsteps` the iterations, `successful_retcode` the convergence, `metadata.relres`). `x0` the start; `stops` the solves' Core `ToleranceStops` ([`cgls_stops`](@ref): the config's `[cgls.stops]`; Core's stopping rule,
+relative to the normal equations' right-hand side). A regularised solve
+is Jacobi-preconditioned by the normal matrix's diagonal `diag(AᵀA) + λ diag(DᵀD)` (`column_sumsq`; Core's `CGLS(; preconditioner)`), the
 unregularised one never: without the penalty the problem is ill-posed in the texels the rows barely see, and the scaling moves those
 by 10²–10³ (where the unpreconditioned iteration leaves them at the start). The 1 + |weights|
-solves are independent and run at once, each on a worker of its own (RC's `_each_chunk`: on a device, its own stream), `op`'s arrays
-shared read-only by them (RC's `_shared_read_only!`).
+solves are independent and run at once, each on a worker of its own (RC's `each_chunk`: on a device, its own stream), `op`'s arrays
+shared read-only by them (RC's `share_read_only!`).
 """
-function page_solves(op, b, x0; scale::Real, weights, rtol::Real, maxit::Integer)
+function page_solves(op, b, x0; scale::Real, weights, stops::VgtkCore.ToleranceStops)
     ws = [0.0; [β * scale for β in weights]]                           # the unregularised solve, then one per weight
     be = op.device
     dA, dD = column_sumsq(op.At; device = be), column_sumsq(op.Dt; device = be)   # diag(AᵀA), diag(DᵀD): the Jacobi diagonals' parts
-    RC._shared_read_only!(be, (op.A, op.At, op.D, op.Dt, dA, dD))              # read by every solve at once (RC's CUDA extension: no per-buffer sync)
-    sols = RC._each_chunk(be, ws) do w
-        s = VgtkCore.cgls(op, b; w, x0, rtol, max_iter = maxit, diagonal = w > 0 ? dA .+ w .* dD : nothing)
-        merge(s, (; x = Array(s.x)))
+    RC.share_read_only!(be, (op.A, op.At, op.D, op.Dt, dA, dD))              # read by every solve at once (RC's CUDA extension: no per-buffer sync)
+    sols = RC.each_chunk(be, ws) do w
+        r = VgtkCore.solve(VgtkCore.PenalizedLeastSquaresProblem(op, b; w, u0 = x0),
+                           VgtkCore.CGLS(; preconditioner = w > 0 ? dA .+ w .* dD : nothing); stops)
+        VgtkCore.KA.synchronize(be)                                    # the solution complete on this worker's stream before another task reads `u`
+        r
     end
     return (; main = sols[1], reg = sols[2:end])
 end
+
+"""
+    cgls_stops(config) -> ToleranceStops
+
+The page's CGLS stops of a texture config ([`load_texture_recovery_config`](@ref)'s): its `[cgls.stops]` table as Core's
+`ToleranceStops` (`max_iter`, `rtol`).
+"""
+cgls_stops(c::AbstractDict) = (t = c["cgls"]["stops"]; VgtkCore.ToleranceStops(; max_iter = Int(t["max_iter"]), rtol = Float64(t["rtol"])))
 
 """
     column_sumsq(Ct; device) -> vector
@@ -800,7 +749,7 @@ squares, one row kernel on `device`, so the diagonal of `CᵀC` (`page_solves`' 
 """
 function column_sumsq(Ct::VgtkCore.CSRMatrix; device)
     out = VgtkCore.KA.allocate(device, Float64, Ct.m)                  # every entry written
-    VgtkCore._launch_rows!(_row_sumsq!, out, Ct.m, Ct.rowptr, Ct.nzval)
+    RadiometricCamera.launch_rows!(_row_sumsq!, out, Ct.m, Ct.rowptr, Ct.nzval)
     return out
 end
 # Row `i`'s sum of squares.
@@ -820,20 +769,21 @@ page_files(dir::AbstractString, v::AbstractString) = (; texture = joinpath(dir, 
                                                       seen = joinpath(dir, "page_$(v)_seen.u8"), record = joinpath(dir, "page_$v.json"))
 
 """
-    run_page(ctx, samples, roles, cells, circle, out; settings, variants, device, values, log)
+    run_page(ctx, samples, roles, cells, circle, out; settings, stops, variants, device, values, log)
 
 The refine stage: every sampled pixel's row (`samples`, `page_footprints`: on `device`, where they stay) under each blur model of `variants`
-(`variant_camera`), the fit rows' operator built there (`fit_operator`: Core's `PenalizedOperator` on the GPU's `CUDABackend()`, or the CPU) and `page_solves` (the unregularised texture and
+(`variant_camera`), the fit rows' operator built there (`texture_operator`: Core's `PenalizedOperator` on the GPU's `CUDABackend()`, or the CPU) and `page_solves` (the unregularised texture and
 every weight of `settings["regularization_weights"]`); the squared errors of every solution on the fit, validation and test rows that
 fall in the scored `cells` (the test also at the centre ρ < `centre_rho` and the edge ρ > `edge_rho` of the image) with the photographs'
 sums of squares. The observed values are `values[k]`: `sample_pixels`' values of photograph `k` at its sampled pixels, read when its mask
 was made (each photograph read once, by its type). Writes `page.json` (the run's record: the grid, the cells,
 the photographs and their roles, the weights, the image circle), `design.f32`, and per blur model its `page_files`.
 """
-function run_page(ctx, samples, roles::AbstractVector{Symbol}, cells, circle, out::AbstractString; settings, variants = TEXTURE_VARIANTS, device,
+function run_page(ctx, samples, roles::AbstractVector{Symbol}, cells, circle, out::AbstractString; settings, stops::VgtkCore.ToleranceStops,
+                  variants = TEXTURE_VARIANTS, device,
                   values, weights, log = println)
     s = settings; mkpath(out); TW, TH = ctx.TW, ctx.TH
-    W8 = Float64.(collect(s["regularization_weights"])); rtol = Float64(s["cgls_rtol"]); maxit = Int(s["cgls_max_iter"])
+    W8 = Float64.(collect(s["regularization_weights"]))
     cell_mm = Float64(s["cell_mm"]); cr, ce = Float64(s["centre_rho"]), Float64(s["edge_rho"]); PINR = Float64(s["pinhole_r_m"])
     cellset = Set(cells)
     rows_px = Tuple{Int, Int, Int}[]; scored = Bool[]; ρ = Float64[]
@@ -855,7 +805,7 @@ function run_page(ctx, samples, roles::AbstractVector{Symbol}, cells, circle, ou
     write(joinpath(out, "design.f32"), Float32.(vec(ctx.design)))
     meta = Dict{String, Any}("TW" => TW, "TH" => TH, "tex_mm" => ctx.tex_mm, "page_mm" => collect(ctx.page_mm), "image_size" => [ctx.W, ctx.H],
                              "cell_mm" => cell_mm, "cells" => [[i, j] for (i, j) in cells], "photographs" => ctx.names, "roles" => String.(roles),
-                             "variants" => collect(variants), "regularization_weights" => W8, "cgls_max_iter" => maxit, "cgls_rtol" => rtol,
+                             "variants" => collect(variants), "regularization_weights" => W8, "cgls_max_iter" => stops.max_iter, "cgls_rtol" => stops.rtol,
                              "pinhole_r_m" => PINR, "learned_r_m" => Float64(ctx.learned_r), "centre_rho" => cr, "edge_rho" => ce, "rows_sampled" => length(rows_px),
                              "rows_scored" => count(scored), "weighting" => weighting_record(rw),
                              "sensor_record_sha256" => sensor_record_sha256(ctx.photos.observation.sensor),
@@ -873,32 +823,33 @@ function run_page(ctx, samples, roles::AbstractVector{Symbol}, cells, circle, ou
         R = page_footprints(ctx, rows_px, variant_camera(ctx, name; pinhole_r = PINR), groups; device)   # every row, on the device
         F, Fs, Vs, Ts = (findall(b .& R.kept) for b in blocks)         # indices of rows_px: the fit rows, the scored fit, validation and test rows
         nkept = count(R.kept); nval = count(R.kept .& isval); ntest = count(R.kept .& istest)
-        wF = RC._select_rows(rw, F)                                    # the fit rows' weights (RC's one weighting: _whiten)
-        bw = RC._whiten(wF, yv[F])                                     # the values whitened as the rows, or as measured
-        t2 = time(); op = fit_operator(R.A, F, wF, D; device)          # the fit rows selected, weighted and transposed on the device
+        wF = RC.select_rows(rw, F)                                    # the fit rows' weights (RC's one weighting: weighted_rows)
+        bw = RC.weighted_rows(wF, yv[F])                                     # the values whitened as the rows, or as measured
+        t2 = time(); op = texture_operator(R.A, F, wF, D; device)          # the fit rows selected, weighted and transposed on the device
         scale = VgtkCore.penalty_scale(sum(abs2, Array(op.At.nzval)), TW * TH, m̄)   # λ = β · scale, the fit rows' energy in the cost's units
         log(@sprintf("page %s: %d rows kept (fit %d, validation %d, test %d), %d fit nonzeros, m̄ %.4g, λ/β %.4g, rows %s  [%.0f s]", name, nkept, length(F), nval, ntest,
                      length(op.A.nzval), m̄, scale, weighting_record(rw), time() - t1))
-        sw = page_solves(op, bw, x0; scale, weights = W8, rtol, maxit)
+        sw = page_solves(op, bw, x0; scale, weights = W8, stops)
         colptr = Array(op.At.rowptr); op = nothing
-        log(@sprintf("page %s: unregularised %d its%s; Tikhonov %s  [%.0f s]", name, sw.main.iterations, sw.main.converged ? "" : " (NOT converged)",
-                     join([@sprintf("%g:%d", λ, r.iterations) for (λ, r) in zip(W8, sw.reg)], " "), time() - t2))
+        log(@sprintf("page %s: unregularised %d its%s; Tikhonov %s  [%.0f s]", name, sw.main.stats.nsteps, VgtkCore.successful_retcode(sw.main) ? "" : " (NOT converged)",
+                     join([@sprintf("%g:%d", λ, r.stats.nsteps) for (λ, r) in zip(W8, sw.reg)], " "), time() - t2))
         mc = ρ[Ts] .< cr; me = ρ[Ts] .> ce
         yd = Adapt.adapt(device, yv); pred = similar(yd)
-        function record(x, iters, converged, weight)
-            mul!(pred, R.A, Adapt.adapt(device, x)); e = Array(pred .- yd)    # every row's error A x − y, the rows as measured (a dropped pixel's unread)
+        function record(r, weight)                                     # a solve's FitResult at its penalty weight
+            iters, converged = r.stats.nsteps, VgtkCore.successful_retcode(r)
+            mul!(pred, R.A, Adapt.adapt(device, r.u)); e = Array(pred .- yd)    # every row's error A x − y, the rows as measured (a dropped pixel's unread)
             ef = e[Fs]; ev = e[Vs]; et = e[Ts]
             Dict{String, Any}("weight" => weight, "iters" => iters, "converged" => converged, "fit_sse" => sum(abs2, ef), "val_sse" => sum(abs2, ev),
                               "test_sse" => sum(abs2, et), "test_sse_centre" => sum(abs2, et[mc]), "test_sse_edge" => sum(abs2, et[me]))
         end
-        recs = [record(sw.main.x, sw.main.iterations, sw.main.converged, 0.0); [record(r.x, r.iterations, r.converged, λ) for (λ, r) in zip(W8, sw.reg)]]
+        recs = [record(sw.main, 0.0); [record(r, λ) for (λ, r) in zip(W8, sw.reg)]]
         seen = [colptr[j + 1] > colptr[j] for j in 1:(TW * TH)]                # the texels the fit rows read
         files = page_files(out, name)
-        write(files.texture, Float32.(sw.main.x)); write(files.reg, Float32.(reduce(hcat, [r.x for r in sw.reg]; init = zeros(TW * TH, 0)))); write(files.seen, UInt8.(seen))
+        write(files.texture, Float32.(Array(sw.main.u))); write(files.reg, Float32.(reduce(hcat, [Array(r.u) for r in sw.reg]; init = zeros(TW * TH, 0)))); write(files.seen, UInt8.(seen))
         VgtkIO.write_record(files.record, Dict{String, Any}("schema" => EXPERIMENT_RECORD_SCHEMAS.texture_page_variant, "variant" => name, "rows" => nkept, "fit_rows" => length(F), "val_rows" => nval, "test_rows" => ntest,
                                                     "scored_rows" => Dict("fit" => length(Fs), "validation" => length(Vs), "test" => length(Ts), "test_centre" => count(mc), "test_edge" => count(me)),
                                                     "fit_sumsq" => sum(abs2, yv[Fs]), "val_sumsq" => sum(abs2, yv[Vs]), "test_sumsq" => sum(abs2, yv[Ts]),
-                                                    "test_sumsq_centre" => sum(abs2, yv[Ts][mc]), "test_sumsq_edge" => sum(abs2, yv[Ts][me]), "relres" => sw.main.relres,
+                                                    "test_sumsq_centre" => sum(abs2, yv[Ts][mc]), "test_sumsq_edge" => sum(abs2, yv[Ts][me]), "relres" => sw.main.metadata.relres,
                                                     "solutions" => recs); allownan = true)
         log(@sprintf("page %s: test rel-RMS unregularised %.4f; by weight %s  [%.0f s]", name, sqrt(recs[1]["test_sse"] / max(sum(abs2, yv[Ts]), 1e-300)),
                      join([@sprintf("%g:%.4f", r["weight"], sqrt(r["test_sse"] / max(sum(abs2, yv[Ts]), 1e-300))) for r in recs[2:end]], " "), time() - t1))
@@ -1375,7 +1326,7 @@ function page_photograph(img::AbstractMatrix, lens, R, t; TW::Integer, TH::Integ
     n = SVector{3, Float64}(R[1, 3], R[2, 3], R[3, 3]); tt = SVector{3, Float64}(t); nt = dot(n, tt)   # the page's plane in the camera frame: n · X = n · t
     Rm = SMatrix{3, 3, Float64}(R)
     function on_page(u, v)                                           # pixel (u, v)'s chief ray on the page, in texels from its top-left corner
-        𝐩 = RC.𝐩_of_pixel(u, v)
+        𝐩 = VrtkCore.sensor_position(u, v)
         RC.in_domain(lens, 𝐩) || return SVector(NaN, NaN)
         d = SVector{3, Float64}(VgtkCore.backproject(lens, 𝐩)); all(isfinite, d) || return SVector(NaN, NaN)
         s = nt / dot(n, d); (isfinite(s) && s > 0) || return SVector(NaN, NaN)

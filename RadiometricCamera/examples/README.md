@@ -10,16 +10,16 @@
 `build_notebook.py` and executed, so its outputs are embedded):
 
 1. **A geometric central model** — three ways in: a calibration session's records (`load_session`, division camera),
-   a Schöps `central-generic` calibration (`schoeps_gridlens`), any VisualGeometryToolkitCore lens as Core's pixel camera
+   a Schöps `central-generic` calibration (`GridStart` of a `DerivedLattice`), any VisualGeometryToolkitCore lens as Core's pixel camera
    (`BoundedCamera(CameraModel(K, VgtkCore.KannalaBrandt(…)), extent)`); each becomes the refinable generic grid model —
-   VisualGeometryToolkitCore's SplineLens camera — with `grid_model(camera, G_x, G_y)`.
+   VisualGeometryToolkitCore's SplineLens camera — with `GridStart(; lattice = ImageLattice(G_x, G_y))`.
 2. **The radiometric model around it** — `Focus` (inverse depth `t̂`, TPS), the vignetting (`V`), the camera that holds them with
    the geometric camera (`geometric`) and the aperture radius as one object (`RadiometricCameraModel`; a photograph is the camera at
-   a pose), the light `EnvironmentLight` (a `SphericalHarmonicMap` on `(𝔟, r_SH)`), `Material` (Θ_m = `𝛂, 𝛈, μ`), `RenderSettings` —
+   a pose), the light `EnvironmentLight` (a `SphericalHarmonicMap` on the sphere about the board's `centroid` of radius `r_SH`), `Material` (Θ_m: `roughness`, `refractive_index`, `diffuse_weight`), `RenderSettings` —
    and what each symbol is in the paper.
-3. **State, masks, start prediction** — `CalibrationState`, `compute_mask`, `render_all`, `cost`.
-4. **Calibration** — the closed-form linear sweep (`solve_linear_blocks!`: Θ_l, Θ_v, μ), the joint LM over all blocks on the GPU
-   (`run_lm_grid!`), the loss curve, `save_grid`.
+3. **Problem, masks, start prediction** — `calibration_problem` (`CalibrationData`, `CalibrationParameters`), `compute_mask`, `render_all`, `cost`.
+4. **Calibration** — the closed-form linear sweep (`RadiometryBlockDescent`: Θ_l, Θ_v, μ), the joint LM over all blocks on the GPU
+   (`_lm_tiles!`), the loss curve, `save_grid`.
 5. **Validation** — night stars (the paper project's star evaluation), difference images.
 
 Run: `VGTK_DATA_ROOT=<data root> julia --project=. examples/radiometric_calibration.jl` (4 views at 1/8 resolution, 3 LM iterations, a few minutes on a GPU;

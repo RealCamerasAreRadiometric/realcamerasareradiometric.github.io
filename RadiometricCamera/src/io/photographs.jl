@@ -46,7 +46,7 @@ Board, camera parts and initial poses of a calibration session stored as VisualG
 * the camera: `load(BoundedCamera, camera.json)` — K in COLMAP pixels, the image extent, e.g. BlobBoards' division camera — bounded
   by its `Sensor` (`sensor_width` over the record's extent) and moved to the photographs' pixels when they are box-averaged by
   `downsample` (K re-expressed under the box downsample: Core's `Cameras.reframed_calibration` by the similarity x ↦ x / f): `lens = :camera` that pixel camera, `:grid` the generic grid model of
-  `grid_size` sampled from it (`grid_model`);
+  `grid_size` sampled from it ([`GridStart`](@ref) of an [`ImageLattice`](@ref));
 * the board: the target of component `component`, `load(Rig, targets_<component>.json)` — Core's planar target with its Canvas and
   the CanvasTexture of the printed image, whose file (`textures/<id>.png`, beside the records) is read by Features' `load_linear_image`
   and box-averaged by `texture_downsample` — as the board, a `TexturedTarget` whose world frame is the target's (metres);
@@ -67,7 +67,9 @@ Returns a `NamedTuple`:
 
 - `board` (the `TexturedTarget`), `poses` (each photograph's camera → world `EuclideanMap`, metres), `targets` (the photographs ϕ,
   `H × W × 3` each, in frame order; empty with `load_targets = false`), `names` (their image names) and `frames` (their frame indices);
-- `lens₀` (the geometric camera on the photographs' pixels: the pixel camera, or its grid model with `lens = :grid`), `focus₀` (the
+- `lens₀` (the geometric camera on the photographs' pixels: the pixel camera, or its grid model with `lens = :grid`), `lens_start`
+  (with `lens = :grid` the [`GridStart`](@ref) `FitResult` the grid model is the `u` of — its `retcode` and `stop_rule` the
+  regression's, every termination accepted as a start — `nothing` with `lens = :camera`), `focus₀` (the
   start `Focus` on the `focus_grid × focus_grid` `nodes`, with their chief-ray cosines `cosα`), `r₀` (the aperture radius, metres),
   `sensor` (the camera's `Sensor` at the photographs' pixels), `𝔱₀` (the start focus distance, metres; `Inf` for none) and `d_s`
   (the image distance, metres);
@@ -98,7 +100,7 @@ function load_session(records::AbstractString, image_dir::AbstractString; compon
     frames = sort!(collect(keys(traj.poses)))
     names = [traj.images[t] for t in frames]
     cam_poses = [_pose_eltype(Float64, inv(VgtkCore.ustrip(VgtkCore.m, traj.poses[t]))) for t in frames]
-    board = TexturedTarget(target, tex; facing = cam_poses[1].t)
+    board = with_facing(TexturedTarget(target, tex), cam_poses[1].t)
     photo(n) = VgtkFeatures.load_linear_image(joinpath(image_dir, n); srgb = linearize, downsample)
     targets = load_targets ? [photo(n) for n in names] : Array{Float64, 3}[]
     t1 = load_targets ? targets[1] : photo(names[1])
@@ -110,7 +112,9 @@ function load_session(records::AbstractString, image_dir::AbstractString; compon
     m0 = VgtkCore.model(bc)
     Kd = VgtkCore.Cameras.reframed_calibration(VgtkCore.SimilarityMap(LinearMap(UniformScaling(1 / downsample))), m0.intrinsics.K)
     lc = VgtkCore.BoundedCamera(CameraModel(LogicalIntrinsics(Kd), m0.lens), VgtkCore.Sensor(VgtkCore.Size2(Int(W), Int(H)), VgtkCore.px * sensor.pitch.width * downsample))
-    lens₀ = lens === :camera ? lc : grid_model(lc, grid_size[1], grid_size[2])
+    # the grid model's start: its FitResult kept (`lens_start`), its termination record the caller's to read (GridStart accepts every one)
+    lens_start = lens === :camera ? nothing : VgtkCore.solve(VgtkCore.EstimationProblem(SplineLens, lc), GridStart(; lattice = ImageLattice(grid_size...)))
+    lens₀ = lens_start === nothing ? lc : lens_start.u
     f_m = VgtkCore.calibration_matrix(VgtkCore.model(lc))[1, 1] * _pixel_pitch(VgtkCore.sensor(lc))
     nodes = grid_nodes(focus_grid, VgtkCore.Rect(0, 0, W, H))
     cosα_i = chief_cos_at_nodes(lens₀, nodes)                 # NaN at a node the lens does not image
@@ -120,7 +124,7 @@ function load_session(records::AbstractString, image_dir::AbstractString; compon
         dot(world_point(board, SVector(0.0, 0.0)) - p.t, board_normal(board)) / dot(dir, board_normal(board))
     end
     g = mean(board_distances)
-    𝐛_c = 𝔟(board)                                         # board-centre point (world)
+    𝐛_c = VgtkCore.centroid(board)                                         # board-centre point (world)
     center_distances = [dot(p.R[:, 3], 𝐛_c - p.t) for p in cam_poses]   # axial distance to the board centre
     d_c = mean(center_distances)
     d_s = image_distance === nothing ? (focus_init === :board_center ? f_m * d_c / (d_c - f_m) : f_m) :
@@ -132,7 +136,7 @@ function load_session(records::AbstractString, image_dir::AbstractString; compon
     settings = raw_dir === nothing ? nothing :
         VgtkFeatures.extract_capture_settings(Dict(t => VgtkFeatures.load_raw_metadata(raw_file(raw_dir, traj.images[t])) for t in frames);
                                               lens = lens_identity)
-    return (; board, poses = cam_poses, targets, names, frames, lens₀, focus₀, r₀ = Float64(r₀), sensor = VgtkCore.sensor(lc), cosα = cosα_i, nodes, 𝔱₀, d_s, board_distances,
+    return (; board, poses = cam_poses, targets, names, frames, lens₀, lens_start, focus₀, r₀ = Float64(r₀), sensor = VgtkCore.sensor(lc), cosα = cosα_i, nodes, 𝔱₀, d_s, board_distances,
             center_distances, target_id = id, extent = VgtkCore.extent(bc), downsample, settings)
 end
 
@@ -204,15 +208,15 @@ end
 
 The geometry image `"raw_green"` of the mosaic `m` (on the host): VisualGeometryToolkitFeatures' bilinear green on the raw grid under
 the frame's `sensor_model` — the image Features' `detect_sfop(m::RawMosaic)` and the seeded `detect_foerstner(m, seeds)` detect on
-(the chrome detect), computed on `device` by Features' one kernel (`_bilinear_green`, raw_green.jl: a green photosite its own value,
+(the chrome detect), computed on `device` by Features' one kernel (`bilinear_green`, public since VisualGeometryToolkitFeatures 0.10: a green photosite its own value,
 a red or blue one the mean of its usable green 4-neighbours; defects missing, saturation censored at 1). Linear values (Core's
 `linearview` under the model), in the raw's COLMAP pixels (the mosaic's `raw_frame_map`: the identity as decoded); NaN where no usable
-green is in the 3×3 (a defect cluster). No second implementation: Features exports no name for the plane alone (a Features API is the
-follow-up), so this is the one caller outside its detectors.
+green is in the 3×3 (a defect cluster). No second implementation: the plane is Features' public `bilinear_green`'s `value`, the
+detectors' one path.
 """
 raw_green_image(m::VgtkCore.RawMosaic; kw...) = raw_green_image(Float32, m; kw...)
 raw_green_image(::Type{T}, m::VgtkCore.RawMosaic; sensor_model::VgtkCore.SensorModel, device) where {T <: AbstractFloat} =
-    Array(VgtkFeatures._bilinear_green(T, device, m, sensor_model).value)
+    Array(VgtkFeatures.bilinear_green(T, m; sensor_model, device).value)
 
 """
     raw_image_size(path) -> (W, H)
@@ -297,7 +301,7 @@ The run record's sensor models, one per photograph (`names[k]`, `models[k]`): Co
 `nothing` when absent; the resolver's reason; whether a specified component overrode a measured one), the black component the
 photograph's values were linearised with (`black_component`: `Dark` — per photosite, the photograph's EXIF exposure inside the
 dark's band —, `ChannelBlack` — per colour, e.g. reason `DarkOutOfBand` —, or `FileBlack` — the RAW's own, e.g. reason
-`NoCharacterisation`) and the model's identity (Core's `content_digest`), as plain strings.
+`NoCharacterization`) and the model's identity (Core's `content_digest`), as plain strings.
 """
 sensor_record(names, models) = [begin
                                      c = VgtkCore.component_sources(m)
@@ -333,39 +337,39 @@ struct PhotoSet{O <: ObservationModel}
 end
 
 """
-    photo_set(camera::CalibratedCamera, files; characterisation = nothing, lens = nothing, sensor_model = AutoSensorModel()) -> PhotoSet
-    photo_set(observation::ObservationModel, files; characterisation = nothing, lens = nothing) -> PhotoSet
+    photo_set(camera::CalibratedCamera, files; characterization = nothing, lens = nothing, sensor_model = AutoSensorModel()) -> PhotoSet
+    photo_set(observation::ObservationModel, files; characterization = nothing, lens = nothing) -> PhotoSet
 
 THE entry point of photographs (owner 2026-11-15: "if a sensor was estimated with a model, then it must be used to predict the
 model"): the photographs `files` read exactly as the camera's — or the calibration's — observation model states, by dispatch on its
-types, never by a flag. `characterisation` is a LOCATION only (a path of the `vgio/sensor_characterisation` record); what it must be is
+types, never by a flag. `characterization` is a LOCATION only (a path of the `vgio/sensor_characterization` record); what it must be is
 the camera's statement. `lens`: the lens the config states (an adapted lens EXIF misnames; Features' `extract_capture_settings`).
 A camera's prediction reads them under `sensor_model` (`prediction_observation`: "off" reads RAW photosites without the
 record, with the loud warning).
 
-- [`SensorRecord`](@ref), [`Photosites`](@ref): RAW photographs only; `characterisation` required and its file's sha256 equal to the
-  record's — another file is refused naming both. Each photograph's model is Core's resolver `sensor_model(characterisation,
+- [`SensorRecord`](@ref), [`Photosites`](@ref): RAW photographs only; `characterization` required and its file's sha256 equal to the
+  record's — another file is refused naming both. Each photograph's model is Core's resolver `sensor_model(characterization,
   capture, k)` by its EXIF; a frame the record does not describe (another body, `OtherBody`; an ISO it holds no entry for,
   `UnmatchedISO`) is refused by name.
 - [`NoSensorRecord`](@ref), [`Photosites`](@ref): RAW photographs only, each under the file's black (Core's resolver without a
-  characterisation, reason `NoCharacterisation`); a `characterisation` is refused: the camera was calibrated without one.
+  characterisation, reason `NoCharacterization`); a `characterization` is refused: the camera was calibrated without one.
 - [`NoSensorRecord`](@ref), [`Decoded`](@ref): decoded images only, the absent model each; a RAW photograph is refused, so is a
-  `characterisation`.
+  `characterization`.
 """
 photo_set(cam::CalibratedCamera, files::AbstractVector{<:AbstractString}; sensor_model::SensorModelMode = AutoSensorModel(),
-          characterisation::Union{Nothing, AbstractString} = nothing, kwargs...) =
-    photo_set(prediction_observation(sensor_model, cam.observation, characterisation)..., files; kwargs...)
+          characterization::Union{Nothing, AbstractString} = nothing, kwargs...) =
+    photo_set(prediction_observation(sensor_model, cam.observation, characterization)..., files; kwargs...)
 """
-    prediction_observation(sensor_model, observation, characterisation) -> (observation, (; characterisation))
+    prediction_observation(sensor_model, observation, characterization) -> (observation, (; characterization))
 
 The observation model, and the record location, a prediction of a camera calibrated under `observation` reads its photographs with,
 by `sensor_model` ([`SensorModelMode`](@ref); `camera.sensor_model`): "auto" and "on" read them as the camera states (`photo_set`'s
 refusals: another record, another kind, a missing location) — "on" refuses a camera calibrated without a record; "off" reads RAW
-photosites WITHOUT a record present (the camera's, or the `characterisation` given, which must exist and, for a camera's record, be
+photosites WITHOUT a record present (the camera's, or the `characterization` given, which must exist and, for a camera's record, be
 that record), with [`warn_sensor_model_off`](@ref).
 """
-prediction_observation(::AutoSensorModel, om::ObservationModel, c) = (om, (; characterisation = c))
-prediction_observation(::OnSensorModel, om::ObservationModel, c) = (om, (; characterisation = c))
+prediction_observation(::AutoSensorModel, om::ObservationModel, c) = (om, (; characterization = c))
+prediction_observation(::OnSensorModel, om::ObservationModel, c) = (om, (; characterization = c))
 prediction_observation(::OnSensorModel, om::ObservationModel{NoSensorRecord}, c) =
     throw(ArgumentError("`camera.sensor_model = \"on\"`: the camera was calibrated without a sensor record ($(observation_line(om))): no sensor model to predict with"))
 function prediction_observation(::OffSensorModel, om::ObservationModel{SensorRecord, Photosites}, c)
@@ -374,24 +378,24 @@ function prediction_observation(::OffSensorModel, om::ObservationModel{SensorRec
         got == om.sensor || throw(ArgumentError("the camera was calibrated under the sensor characterisation sha256 $(om.sensor.sha256), given sha256 $(got.sha256) ($c)"))
     end
     warn_sensor_model_off(c === nothing ? _record_line(om.sensor) : _record_line(c, om.sensor))
-    return (ObservationModel(NoSensorRecord(), Photosites(), om.channel), (; characterisation = nothing))
+    return (ObservationModel(NoSensorRecord(), Photosites(), om.channel), (; characterization = nothing))
 end
 function prediction_observation(::OffSensorModel, om::ObservationModel{NoSensorRecord, Photosites}, c)
     c === nothing || warn_sensor_model_off(_record_line(c, sensor_statement(c)))   # a record present on disk, not used
-    return (om, (; characterisation = nothing))
+    return (om, (; characterization = nothing))
 end
-prediction_observation(::OffSensorModel, om::ObservationModel, c) = (om, (; characterisation = c))   # decoded images: photo_set's refusals
+prediction_observation(::OffSensorModel, om::ObservationModel, c) = (om, (; characterization = c))   # decoded images: photo_set's refusals
 photo_set(om::ObservationModel, ch::NamedTuple, files::AbstractVector{<:AbstractString}; kwargs...) = photo_set(om, files; ch..., kwargs...)
 function photo_set(om::ObservationModel{SensorRecord, Photosites}, files::AbstractVector{<:AbstractString};
-                   characterisation::Union{Nothing, AbstractString} = nothing, lens::Union{Nothing, VgtkCore.DeviceIdentity} = nothing)
+                   characterization::Union{Nothing, AbstractString} = nothing, lens::Union{Nothing, VgtkCore.DeviceIdentity} = nothing)
     _require_kind(om, files)
     want = om.sensor.sha256
-    characterisation === nothing &&
-        throw(ArgumentError("the camera was calibrated under the sensor characterisation sha256 $want: its photographs are read under that record (give its location: `characterisation`, the path)"))
-    got = open(VgtkCore.sha256_hex, characterisation)
-    got == want || throw(ArgumentError("the camera was calibrated under the sensor characterisation sha256 $want, given sha256 $got ($characterisation): " *
+    characterization === nothing &&
+        throw(ArgumentError("the camera was calibrated under the sensor characterisation sha256 $want: its photographs are read under that record (give its location: `characterization`, the path)"))
+    got = open(VgtkCore.sha256_hex, characterization)
+    got == want || throw(ArgumentError("the camera was calibrated under the sensor characterisation sha256 $want, given sha256 $got ($characterization): " *
                                        "a prediction reads its photographs under the camera's own record"))
-    c = VgtkIO.load(VgtkCore.SensorCharacterisation, characterisation)
+    c = VgtkIO.load(VgtkCore.SensorCharacterization, characterization)
     models = _resolved_models(c, files, lens)
     _require_described(want, files, models)
     return PhotoSet(om, String.(files), models)
@@ -405,19 +409,19 @@ function _require_described(sha256::AbstractString, files::AbstractVector{<:Abst
     return nothing
 end
 function photo_set(om::ObservationModel{NoSensorRecord, Photosites}, files::AbstractVector{<:AbstractString};
-                   characterisation::Union{Nothing, AbstractString} = nothing, lens::Union{Nothing, VgtkCore.DeviceIdentity} = nothing)
+                   characterization::Union{Nothing, AbstractString} = nothing, lens::Union{Nothing, VgtkCore.DeviceIdentity} = nothing)
     _require_kind(om, files)
-    _refuse_characterisation(characterisation)
+    _refuse_characterization(characterization)
     return PhotoSet(om, String.(files), _resolved_models(nothing, files, lens))
 end
 function photo_set(om::ObservationModel{NoSensorRecord, Decoded}, files::AbstractVector{<:AbstractString};
-                   characterisation::Union{Nothing, AbstractString} = nothing, lens::Union{Nothing, VgtkCore.DeviceIdentity} = nothing)
+                   characterization::Union{Nothing, AbstractString} = nothing, lens::Union{Nothing, VgtkCore.DeviceIdentity} = nothing)
     _require_kind(om, files)
-    _refuse_characterisation(characterisation)
+    _refuse_characterization(characterization)
     return PhotoSet(om, String.(files), VgtkCore.SensorModel[VgtkCore.SensorModel() for _ in files])
 end
-_refuse_characterisation(::Nothing) = nothing
-_refuse_characterisation(path::AbstractString) =
+_refuse_characterization(::Nothing) = nothing
+_refuse_characterization(path::AbstractString) =
     throw(ArgumentError("the camera was calibrated without a sensor characterisation: its photographs are read without one (given $path)"))
 _kind_name(::Photosites) = "RAW photographs (their photosites)"
 _kind_name(::Decoded) = "decoded images"
@@ -463,7 +467,7 @@ function _observe(::Decoded, img::AbstractArray, mask::AbstractMatrix{Bool}, nam
 end
 
 """The state's `channel` of `io.channel`: 0 for `"RGB"` (three residuals per pixel), 1 / 2 / 3 for `"R"` / `"G"` / `"B"` (that
-channel alone: ONE residual per measured pixel, `fit_channels`)."""
+channel alone: ONE residual per measured pixel, `residual_channels`)."""
 function _io_channel(channel::AbstractString)
     channel == "RGB" && return 0
     k = findfirst(==(channel), CHANNEL_NAMES)

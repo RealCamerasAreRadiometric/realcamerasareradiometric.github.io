@@ -1,3 +1,4 @@
+# R22: contract test — the grid-pose problem's refit step (`refine!`, the local-optimization contract): the LO's step on the scorer's matches
 # The chrome evaluation driver (scripts/chrome_evaluation.jl) on its test configs (test/fixtures/thorlabs/: the HX400V prototype
 # chrome_evaluation.toml and the FX3 green-photosite decode of 2026-11-02, retired as experiments and kept for the
 # driver's generic stages; the paper's configs are configs/experiments/chrome_evaluation_fx3_*.toml): the config loads with every detect_foerstner keyword stated, its inputs are the tier
@@ -21,12 +22,12 @@
     import VisualGeometryToolkitIO as VgtkIO
     using VisualGeometryToolkitCore: HuberShape, GaussianShape
     using VisualGeometryToolkitCore: Irls, Triggs
-    using VisualGeometryToolkitEstimation: locally_optimize, CountedLO
+    using VisualGeometryToolkitEstimation: LocalOptimization, Ransac, CountedLO
     using VisualGeometryToolkitCore: StudentTUniformScoring
     import VisualGeometryToolkitEval.Reproduce as Reproduce
     include(srcdir("experiments.jl"))
     include(srcdir("drivers.jl"))
-    include(srcdir("radiometric_refinement.jl"))                         # a refinement case's product (refine_product), the evaluate stage's model
+    include(srcdir("radiometric_refinement.jl"))                         # a refinement case's product (refinement_product), the evaluate stage's model
     include(srcdir("chrome_evaluation.jl"))
     include(srcdir("figures.jl"))
     include(srcdir("chrome_evaluation_paper.jl"))                        # the paper stages: a refinement's evaluation into its table
@@ -50,7 +51,7 @@
         s = detect_settings(cfg, path)
         @test s.T === Float32 && s.window.derivative === :gaussian2d && s.sfop.noise_sigma == 2.0
         @test s.sfop.polarity === :light && !haskey(s.window, :polarity)          # the backlit dots: SFOP's gate on the seeds, once
-        @test s.sensor_characterisation == ""                                # decoded photographs: no sensor model (the photo kind decides)
+        @test s.sensor_characterization == ""                                # decoded photographs: no sensor model (the photo kind decides)
         # the 17 photographs DSC01289 … DSC01305, each run or excluded
         @test sort([s.photographs; collect(keys(s.excluded))]) == ["DSC0$(n).JPG" for n in 1289:1305]
     end
@@ -75,8 +76,8 @@
         @test refused(c -> c["detect"]["device"] = "gpu") === nothing       # the GPU (the configs of record's)
         e = refused(c -> c["detect"]["device"] = "cuda");                    @test e isa ArgumentError && occursin("renamed \"gpu\"", e.msg)
         e = refused(c -> c["detect"]["photos"] = "target");                  @test e isa ArgumentError && occursin("target", e.msg)
-        e = refused(c -> c["detect"]["sensor_characterisation"] = "sensor/fx3.json"); @test e isa ArgumentError && occursin("input of stage detect", e.msg)   # an input id, or empty
-        e = refused(c -> c["detect"]["sensor_characterisation"] = "none"); @test e isa ArgumentError && occursin("retired", e.msg)   # RC 0.11.2: "none" retired
+        e = refused(c -> c["detect"]["sensor_characterization"] = "sensor/fx3.json"); @test e isa ArgumentError && occursin("input of stage detect", e.msg)   # an input id, or empty
+        e = refused(c -> c["detect"]["sensor_characterization"] = "none"); @test e isa ArgumentError && occursin("retired", e.msg)   # RC 0.11.2: "none" retired
         e = refused(c -> push!(c["detect"]["photographs"], "DSC01302.JPG"));  @test e isa ArgumentError && occursin("DSC01302", e.msg)
         e = refused(c -> c["detect"]["integration_sigma"] = Dict("DSC01289.JPG" => 4.0)); @test e isa ArgumentError && occursin("integration_sigma", e.msg)   # retired: SFOP's scale
         e = refused(c -> c["inputs"]["photos"]["tier"] = "rc_raw");          @test e isa ArgumentError && occursin("rc_raw", e.msg)
@@ -204,11 +205,11 @@
         # detect on the prepare set: image raw_green exactly for a photosites set (its RAW photographs linked with their EXIF, nothing
         # decoded: detect reads the mosaics); a raw_green detect names a sensor characterisation, an input of stage detect (the zoom
         # set's record of record), and refuses noise_sigma by name (SFOP reads the sensor model's noise law)
-        fx3 = TOML.parsefile(projectdir("configs", "experiments", "chrome_evaluation_fx3_zoom48_f10.toml"))["inputs"]["fx3_sensor_characterisation"]
-        withdetect(img; sc = img == "raw_green" ? "fx3_sensor_characterisation" : "", noise = img != "raw_green") = c -> begin
-            c["inputs"]["fx3_sensor_characterisation"] = deepcopy(fx3)
+        fx3 = TOML.parsefile(projectdir("configs", "experiments", "chrome_evaluation_fx3_zoom48_f10.toml"))["inputs"]["fx3_sensor_characterization"]
+        withdetect(img; sc = img == "raw_green" ? "fx3_sensor_characterization" : "", noise = img != "raw_green") = c -> begin
+            c["inputs"]["fx3_sensor_characterization"] = deepcopy(fx3)
             d = merge(deepcopy(TOML.parsefile(path)["detect"]), Dict("photos" => "thorlabs", "image" => img, "photographs" => ["DSC05464.ARW"],
-                                                                    "excluded" => Dict(), "sensor_characterisation" => sc))
+                                                                    "excluded" => Dict(), "sensor_characterization" => sc))
             noise || delete!(d, "noise_sigma")
             c["detect"] = d
             img == "raw_green" && (c["prepare"]["thorlabs"] = Dict{String, Any}("raw" => c["prepare"]["thorlabs"]["raw"], "mode" => "photosites"))
@@ -403,10 +404,11 @@
         @test m[length(keep) + 2] == n0 && !haskey(m, length(keep) + 1) && isinf(ac.distance[length(keep) + 1])
         @test !(n1 in values(m))                                                       # its dot gone, the node stays free
         # MSAC sweeps the dustbin's Inf as an outlier: its cost the threshold's square, a finite score, never NaN
-        res = ransac(p, sc; local_optimization_strategy = s.local_optimization_strategy, config = s.ransac, rng = StableRNG(1))
-        ρ = res.residuals
+        res = VgtkCore.solve(VgtkCore.EstimationProblem(p), Ransac(; scoring = sc, local_optimization_strategy = s.local_optimization_strategy, config = s.ransac);
+                             rng = StableRNG(1))
+        ρ = res.resid
         @test count(isinf, ρ) == 5 && all(.!VgtkCore.inlier_mask(res)[isinf.(ρ)]) && count(VgtkCore.inlier_mask(res)) == 289
-        @test isfinite(res.quality) && isapprox(res.quality, sum(x -> 1 - min(x^2, 2.5^2) / 2.5^2, Float64.(ρ)); rtol = 1e-5)
+        @test isfinite(res.metadata.quality) && isapprox(res.metadata.quality, sum(x -> 1 - min(x^2, 2.5^2) / 2.5^2, Float64.(ρ)); rtol = 1e-5)
     end
 
     @testset "index: the local optimization refits on the scorer's matches, frozen — plain least squares in board millimetres" begin
@@ -418,11 +420,11 @@
         seed = VgtkCore.EuclideanMap(Rz * SMatrix{3,3,Float64}(Rt), Rz * SVector(-0.035, -0.03, 0.30))
         p = GridPoseProblem(camera, xy, grid; s.seed_tolerance)
         lo = CountedLO(s.local_optimization_strategy)
-        r = locally_optimize(p, seed; local_optimization_strategy = lo, scoring = index_scoring(p, s.scoring))
+        r = VgtkCore.solve(VgtkCore.RefineProblem(p, seed), LocalOptimization(lo; scoring = index_scoring(p, s.scoring)))
         @test lo.calls[] == 1
         # the LO weighs the consensus set alone (Estimation 0.11.2+: non-finite residuals weigh 0 under the Gaussian shape), so its
         # refit is accepted: at the truth to the noise (it was @test_broken on Estimation 0.11.1, every datum weighed 1, the cost Inf)
-        @test maximum(on_grid(estimate(r))) < 0.05
+        @test maximum(on_grid(r.u)) < 0.05
         @test count(VgtkCore.inlier_mask(r)) == 289 && all(i -> true_point[i] != 0, findall(VgtkCore.inlier_mask(r)))   # every dot, no distractor
         θ1 = VgtkCore.refine!(nothing, p, seed, ones(length(xy)))                          # the LO's step: on the seed's matches, at the truth
         @test maximum(on_grid(θ1)) < 0.05
@@ -623,9 +625,9 @@
         write_registration(dir, "noscale", "noscale.JPG", merge(reg, (; noise_scale = NaN)), u, s, id)
         rn = only(filter(x -> x.name == "noscale", read_registrations(dir, grid)))
         @test isnan(rn.noise_scale) && VgtkIO.read_record(joinpath(dir, "registration", "noscale_scale.json"))["noise_scale"] === nothing
-        # the pool leaves a photograph without a scale out (Estimation's pooled_noise_scale); with none at all it refuses, naming why
+        # the pool leaves a photograph without a scale out (Estimation's PooledScale); with none at all it refuses, naming why
         both = read_registrations(dir, grid)
-        @test VgtkCore.noise_scale(pooled_index_scale(both)) ≈ reg.noise_scale && VgtkCore.metadata(pooled_index_scale(both)).left_out == 1
+        @test VgtkCore.noise_scale(pooled_index_scale(both)) ≈ reg.noise_scale && pooled_index_scale(both).metadata.left_out == 1
         e = try pooled_index_scale([rn]); nothing catch err; err end
         @test e isa ArgumentError && occursin("noise scale", e.msg) && occursin("originated none", e.msg)
     end
@@ -683,7 +685,7 @@
             xyk = [SVector{2,Float64}(VgtkCore.project(camera, Rk * (SVector(n[1] * 0.005, n[2] * 0.005, 0.0) - c) + d)) + 0.05 * randn(rngm, SVector{2,Float64}) for n in grid.nodes]
             regk = register_grid(camera, grid, xyk, s; name = "p$k")
             write_registration(dir, "p$k", "p$k.JPG", regk, [VgtkCore.Uncertain(p, VgtkCore.CovMat(SMatrix{2,2}(0.0025, 0.0, 0.0, 0.0025))) for p in xyk], s, id)
-            rs = residual_summary(collect(values(regk.residuals))); rms, mx = rs.rms_px, rs.max_px
+            rs = residual_statistics(collect(values(regk.residuals))); rms, mx = rs.rms_px, rs.max_px
             push!(summary, ("p$k.JPG", length(xyk), regk.inliers, length(regk.assignment), 0, regk.trials, rms, mx))
         end
         write_tsv(joinpath(dir, "summary.tsv"), INDEX_SUMMARY_COLUMNS, summary)
@@ -695,11 +697,13 @@
         sums = evaluate_grid_models(dir, grid, es, out; W = 5184, H = 3888, models = [("rec", "lens:" * lpath)])
         @test [x.variant for x in sums] == ["motion"]
         @test sort(filter(f -> startswith(f, "vectors_"), readdir(out))) == ["vectors_rec_motion.json"]
-        rec = VgtkIO.read_record(joinpath(out, "eval_rec.json"))
+        rec = read_chrome_evaluation(joinpath(out, "eval_rec.json"))
+        @test rec["schema"] == "experiments/chrome_evaluation/v2.0"
         @test !haskey(rec, "free") && !haskey(rec, "fixed") && haskey(rec, "motion")
         f = rec["fit"]["in_sample"]
-        # the rotation-centre refine: Estimation's refine_camera_and_poses, converged, at the index stage's pooled scale handed down
-        @test f["converged"] && f["retcode"] == "Success" && f["iterations"] < 80 && f["scale_source"] == "ScaleUpstream"
+        # the rotation-centre refine: Core's LevenbergMarquardt on Estimation's CameraPosesProblem, converged, at the index stage's pooled scale handed down
+        @test f["successful_retcode"] && f["retcode"] == "Success" && f["stats"]["nsteps"] < 80 && f["scale_source"] == "ScaleUpstream"
+        @test rec["fit"]["max_iter"] == 80 && !haskey(f, "converged") && !haskey(f, "iterations")
         @test 0 < f["scale_px"] < 1 && f["scale_px"] ≈ rec["pooled_scale"]["scale_px"] && f["loss_width_px"] ≈ 3.0 * f["scale_px"]
         @test rec["pooled_scale"]["photos"] == 5 && !isempty(rec["fit"]["held_camera"])          # every camera parameter held
         @test rec["pooled_scale"]["left_out"] == 0 && isempty(rec["pooled_scale"]["without_scale"])  # none left out of the pool, and that is recorded
@@ -744,14 +748,14 @@
 
         # A refinement case's model flows from its refine product, through the evaluate stage, into tab:refinement-chrome (owner 2026-11-14): a
         # chrome set's [evaluate] model of `case` reads the case's refine product of its [upstream] radiometric_refinement (the product
-        # refine_product names under results_root(): here a fixture product holding the camera of record as its lens.json, no parameters.json), the
+        # refinement_product names under results_root(): here a fixture product holding the camera of record as its lens.json, no parameters.json), the
         # evaluate stage scores it beside its start, and the tables stage prints both rows of that evaluation, the refinement's
         # retcode read from the run ("unfinished": no parameters.json, recorded, never printed)
         withenv("VGTK_RESULTS_ROOT" => mktempdir()) do
             ccfg = Dict{String, Any}("upstream" => Dict{String, Any}("radiometric_refinement" => "configs/experiments/radiometric_refinement.toml"),
                                      "evaluate" => Dict{String, Any}("models" => [Dict{String, Any}("label" => "ref", "kind" => "lens", "case" => "si30_bc5_warped")]))
             rc = upstream_refinements(ccfg)
-            rdir = product_dir(refine_product(rc, "si30_bc5_warped"))
+            rdir = product_dir(refinement_product(rc, "si30_bc5_warped"))
             @test_throws ArgumentError evaluate_model_specs(ccfg)                       # no model in the run yet: named, never guessed
             mkpath(rdir); cp(lpath, joinpath(rdir, "lens.json"))
             specs = evaluate_model_specs(ccfg)
@@ -794,7 +798,7 @@
         @test T["rec"]["coverage_dots"] == ndots && T["rec"]["coverage_fraction"] == 1.0           # the camera of record evaluates every dot
         @test T["rim"]["coverage_dots"] == inside < ndots && T["rim"]["coverage_fraction"] ≈ inside / ndots   # the rim model loses its rim dots, reported
         @test T["rec"]["dots"] == T["rim"]["dots"] == inside                                        # the head-to-head: the same dots for both
-        R4 = Dict(l => VgtkIO.read_record(joinpath(out4, "eval_$l.json")) for l in ("rec", "rim"))
+        R4 = Dict(l => read_chrome_evaluation(joinpath(out4, "eval_$l.json")) for l in ("rec", "rim"))
         @test R4["rec"]["motion"]["common"]["n"] == R4["rim"]["motion"]["common"]["n"] == inside
         @test R4["rec"]["motion"]["coverage"]["coverage_dots"] == ndots && R4["rim"]["motion"]["coverage"]["coverage_dots"] == inside
         # the camera of record on ALL of its dots: a score of its own (the rim dots in), not the head-to-head's
@@ -861,12 +865,13 @@
               holdout = true, iterations = 80, profile_bins = 4,
               centre = SVector(2592.0, 1944.0), rmax = 3240.0, centre_rho = 0.4, edge_rho = 0.6, max_unassigned = 0)
         evaluate_grid_models(dir, grid, es, out; W = 5184, H = 3888, models = [("fish", "lens:" * lpath)])
-        rec = VgtkIO.read_record(joinpath(out, "eval_fish.json"))
+        rec = read_chrome_evaluation(joinpath(out, "eval_fish.json"))
         regs = read_registrations(dir, grid); ndots = sum(r -> length(r.xy), regs)
-        @test ndots == 5 * 289 && isempty(rec["refused"]) && rec["fit"]["in_sample"]["converged"]
+        @test ndots == 5 * 289 && isempty(rec["refused"]) && rec["fit"]["in_sample"]["successful_retcode"]
         # the start projects neither the outlier nor photograph 5's rim corner: both are left out of the fit (its start residuals) …
         @test rec["start"]["unprojected_at_start"] == 2 && !haskey(rec["start"], "dropped_unprojected")
         @test rec["fit"]["in_sample"]["dots"] == ndots - 2
+        @test all(p -> rec["fit"]["held_out"][p]["successful_retcode"] && rec["fit"]["held_out"][p]["stats"]["nsteps"] >= 1, ("even", "odd"))
         outlier = only(r.xy[273] for r in regs if r.name == "p2")
         # held out (the headline): re-tested at the estimate — the corner, which it projects, is scored; the outlier it does not
         # project is counted, not scored
@@ -888,7 +893,7 @@
     @testset "evaluate: the local scale" begin
         # a pinhole camera (f 1000 px, centre (500, 400))
         K = VgtkCore.CameraCalibrationMat(SMatrix{3, 3}(1000.0, 0, 0, 0, 1000.0, 0, 500.0, 400.0, 1))
-        pin = VgtkCore.CameraModel(VgtkCore.LogicalIntrinsics(K), VgtkCore.Pinhole())
+        pin = VgtkCore.CameraModel(VgtkCore.LogicalIntrinsics(K), VgtkCore.Lens(VgtkCore.Perspective()))
         # the local scale: the direction's derivative per px, 1/f at the principal point; NaN off the camera
         @test _local_scale(pin, SVector(500.0, 400.0)) ≈ 1e-3 rtol = 1e-12
         @test isnan(_local_scale(pin, SVector(NaN, 400.0)))
@@ -1048,13 +1053,13 @@ end
             # with their EXIF (photosites), detect reads each mosaic under the FX3's sensor model, no noise_sigma; no decoded luma
             # photographs (the rc_baselines chrome/*.photos copies)
             d = c["detect"]
-            @test d["image"] == "raw_green" && d["sensor_characterisation"] == "fx3_sensor_characterisation" &&
+            @test d["image"] == "raw_green" && d["sensor_characterization"] == "fx3_sensor_characterization" &&
                   get(get(c, "prepare", Dict()), d["photos"], Dict())["mode"] == "photosites" && !haskey(d, "noise_sigma") &&
                   all(endswith(".ARW"), d["photographs"]) &&
                   c["inputs"][c["prepare"][d["photos"]]["raw"]]["tier"] == "rc_raw_photos" && !haskey(c["inputs"], "photos")
             # the FX3's characterisation of record in every set (the refinements' too): the all-darks record (vgio v2.0), never the
             # single-Dark exifband one it supersedes
-            sc = c["inputs"]["fx3_sensor_characterisation"]
+            sc = c["inputs"]["fx3_sensor_characterization"]
             @test sc["path"] == "sensor_characterisation/fx3.sensor_characterisation.gain-exifband-alldarks.json" &&
                   sc["sha256"] == "add8fc120b83806d1e70ecf4252a3b0bcf64d9fe007f42886789212f8c155737" && occursin("v2.0", sc["provenance"])
         end
@@ -1086,8 +1091,8 @@ end
     end
 end
 
-# The rotation-centre start (src/chrome_evaluation.jl fit_rotation_center, round 7): c, d from the dots' bearings through Core's
-# constraint protocol and whitening (RotationCenterBearing) and Estimation's fit_linear (its L2 solve), both sides normalized by Core's
+# The rotation-centre start (src/chrome_evaluation.jl _fit_rotation_center, round 7): c, d from the dots' bearings through Core's
+# constraint protocol and whitening (RotationCenterBearing) and `_linear_least_squares` (Estimation's ReweightedLeastSquares on a LinearModel, its L2 solve), both sides normalized by Core's
 # strategies (Hartley on the board, the half-diagonal on the image), its rotations fixed — recovered to rounding from exact data; the
 # conditioning the same normalized or not (the image scale cancels in the whitening, the board's scales every column alike) and the
 # normalized solve accurate where the unnormalized one loses digits (an ill-scaled set); and on a set whose index poses carry
@@ -1109,7 +1114,7 @@ end
     # a pinhole (f 3000 px, centre (2128, 1424), a 4256 × 2848 image) turned about one point: rotation centre c (target frame), offset
     # d (camera frame), rotations about all three axes; a 17 × 17 board at 5 mm
     K = VgtkCore.CameraCalibrationMat(SMatrix{3, 3}(3000.0, 0, 0, 0, 3000.0, 0, 2128.0, 1424.0, 1))
-    pin = VgtkCore.CameraModel(VgtkCore.LogicalIntrinsics(K), VgtkCore.Pinhole())
+    pin = VgtkCore.CameraModel(VgtkCore.LogicalIntrinsics(K), VgtkCore.Lens(VgtkCore.Perspective()))
     image = (4256, 2848)
     board = [SVector(0.005 * i, 0.005 * j, 0.0) for i in 0:16 for j in 0:16]
     R0 = SMatrix{3, 3, Float64}(1, 0, 0, 0, -1, 0, 0, 0, -1)                  # the camera looks at the board's +z side
@@ -1132,17 +1137,17 @@ end
     ts = [d - R * c for R in Rs]
     # the unnormalized solve, for the comparison (the same rows at s = 1, X̄ = 0, σ = 1)
     unnormalized(Rs, dots) = (ids = sort(collect(keys(dots))); (A, y) = _rotation_center_rows(Rd(Rs), dots, ids, 1.0, zero(SVector{3, Float64}), 1.0);
-                              θ = VgtkCore.estimate(VgtkEst.fit_linear(A, y, ones(length(y)); optimization_strategy = nothing)); (SVector{3}(θ[1:3]), SVector{3}(θ[4:6])))
+                              θ = _linear_least_squares(A, y).u; (SVector{3}(θ[1:3]), SVector{3}(θ[4:6])))
 
     @testset "exact data: (c, d) recovered to rounding, normalized and not; the record" begin
         dots = dots_of(Rs, ts, board, c, d)
-        st = fit_rotation_center(Rd(Rs), dots; image_size = image)
-        e = VgtkCore.estimate(st)
-        @test VgtkCore.retcode(st) == VgtkCore.ReturnCode.Success && VgtkCore.stop_rule(st) == VgtkCore.ClosedForm && norm(e.center - c) < 1e-10 && norm(e.offset - d) < 1e-10
+        st = _fit_rotation_center(Rd(Rs), dots; image_size = image)
+        e = st.u
+        @test st.retcode == VgtkCore.ReturnCode.Success && st.stop_rule == VgtkCore.ClosedForm && norm(e.center - c) < 1e-10 && norm(e.offset - d) < 1e-10
         cu, du = unnormalized(Rs, dots)
         @test norm(cu - c) < 1e-10 && norm(du - d) < 1e-10
-        md = VgtkCore.metadata(st)
-        @test length(md.singular_values) == 6 && length(md.singular_values_unnormalized) == 6 && VgtkCore.rms(st) < 1e-8
+        md = st.metadata
+        @test length(md.singular_values) == 6 && length(md.singular_values_unnormalized) == 6 && st.rms < 1e-8
         @test md.scale_source === VgtkCore.ScaleNone && isnan(md.scale)
         # the image side cancels in the whitening: the rows at the half-diagonal's σ and at 1 are the same, to rounding
         ids = sort(collect(keys(dots)))
@@ -1153,7 +1158,7 @@ end
         # the board's scale multiplies every column alike: the conditioning is the same normalized or not
         cond(sv) = sv[1] / sv[end]
         @test cond(md.singular_values) ≈ cond(md.singular_values_unnormalized) rtol = 1e-9
-        @test_throws ArgumentError fit_rotation_center(Dict(k => R for (k, R) in enumerate(Rs[1:end-1])), dots; image_size = image)
+        @test_throws ArgumentError _fit_rotation_center(Dict(k => R for (k, R) in enumerate(Rs[1:end-1])), dots; image_size = image)
     end
 
     @testset "an ill-scaled set: the normalized solve is the accurate one" begin
@@ -1163,7 +1168,7 @@ end
         Xf = [x + far for x in board]; cf = c + far
         tsf = [d - R * cf for R in Rs]
         dots = dots_of(Rs, tsf, Xf, cf, d)
-        e = VgtkCore.estimate(fit_rotation_center(Rd(Rs), dots; image_size = image))
+        e = _fit_rotation_center(Rd(Rs), dots; image_size = image).u
         cu, du = unnormalized(Rs, dots)
         @test norm(e.center - cf) < 1e-10 && norm(e.offset - d) < 1e-12
         @test norm(e.center - cf) < norm(cu - cf) / 100 && norm(e.offset - d) < norm(du - d) / 100
@@ -1177,9 +1182,9 @@ end
         dots = dots_of(Rs, tn, board, c, d; σpx = 0.1, rng)                    # the pixels of the truth; P at the noisy poses
         Mls = reduce(vcat, [hcat(Matrix{Float64}(I, 3, 3), -Matrix(R)) for R in Rn]); dc = Mls \ reduce(vcat, collect.(tn))
         c_ls, d_ls = SVector{3}(dc[4:6]), SVector{3}(dc[1:3])
-        st = fit_rotation_center(Rd(Rn), dots; image_size = image)
-        e = VgtkCore.estimate(st)
-        @test VgtkCore.retcode(st) == VgtkCore.ReturnCode.Success && VgtkCore.stop_rule(st) == VgtkCore.ClosedForm
+        st = _fit_rotation_center(Rd(Rn), dots; image_size = image)
+        e = st.u
+        @test st.retcode == VgtkCore.ReturnCode.Success && st.stop_rule == VgtkCore.ClosedForm
         @test norm(e.center - c) < norm(c_ls - c) / 3 && norm(e.offset - d) < norm(d_ls - d) / 3
         @test norm(e.offset - d) < 2e-3
     end
@@ -1209,7 +1214,7 @@ end
         fit = run_source(cfg, ix.camera)                                               # the front end's fit product, produced here
         K = VgtkCore.CameraCalibrationMat(SMatrix{3, 3}(1000.0, 0, 0, 0, 1000.0, 0, 500.0, 400.0, 1))
         produce(fit; driver = "test", config_source = path) do dir
-            write_start(joinpath(dir, cfg["runs"][ix.camera]["path"]), VgtkCore.CameraModel(VgtkCore.LogicalIntrinsics(K), VgtkCore.Pinhole()), 1000, 800;
+            write_start(joinpath(dir, cfg["runs"][ix.camera]["path"]), VgtkCore.CameraModel(VgtkCore.LogicalIntrinsics(K), VgtkCore.Lens(VgtkCore.Perspective())), 1000, 800;
                         lens_coverage = VgtkCore.Rect2{Float64}(0, 0, 1000, 800), provenance = (; source = "test"))
             write(joinpath(dir, fit.output), "fit = \"test\"\n"); nothing
         end
@@ -1262,8 +1267,8 @@ end
     for (g, r) in enumerate(PAIRED_REGIONS)
         ps = paired_photos(sc["motion"]["a"], sc["motion"]["b"], cd, r == "all" ? (ρ -> true) : r == "centre" ? (ρ -> ρ < 0.4) : (ρ -> ρ > 0.6))
         for st in PAIRED_STATS
-            d = q -> Float64(residual_summary(reduce(vcat, [p.model for p in q]))[Symbol(st)]) -
-                     Float64(residual_summary(reduce(vcat, [p.reference for p in q]))[Symbol(st)])
+            d = q -> Float64(residual_statistics(reduce(vcat, [p.model for p in q]))[Symbol(st)]) -
+                     Float64(residual_statistics(reduce(vcat, [p.reference for p in q]))[Symbol(st)])
             lo, hi = bootstrap_ci(d, StableRNG(7 + g), ps; n_resamples = 2000, alpha = 0.05)
             p = only(x for x in P if x.region == r && x.stat == st)
             @test (p.lo, p.hi) == (lo, hi) && p.difference == d(ps)
@@ -1274,4 +1279,63 @@ end
     # the photographs are the unit: one entry per photograph, its dots in the region
     ps = paired_photos(synth(StableRNG(3))["motion"]["a"], synth(StableRNG(3))["motion"]["b"], common_dots(values(synth(StableRNG(3))["motion"])), ρ -> ρ > 0.6)
     @test length(ps) == 40 && all(p -> length(p.model) == length(p.reference) && 0 < length(p.model) < 60, ps)
+end
+
+# The eval record's version step (decision 11, experiments/chrome_evaluation v1.0 → v2.0): a v1.0 record reads as v2.0 — each fit's
+# `converged` its `successful_retcode`, its `iterations` its `stats.nsteps`, the fit's cap `iterations` its `max_iter` — every value
+# identical (`===`: the same bits) to the file's and every other key as stored; the file is not rewritten. On the fixture (the run of
+# record's values, test/fixtures/chrome_evaluation/README.md) always; on every eval record under results_root()'s
+# chrome_evaluation/evaluate/ where one is bound and holds them (the run of record's tree: VGTK_RESULTS_ROOT), a recorded skip otherwise.
+@testitem "chrome_evaluation record v1.0" default_imports = false begin
+    using Test
+    using DrWatson
+    import VisualGeometryToolkitIO as VgtkIO
+    import JSON
+    include(srcdir("experiments.jl"))
+    include(srcdir("drivers.jl"))
+    include(srcdir("radiometric_refinement.jl"))
+    include(srcdir("chrome_evaluation.jl"))
+
+    # the same tree: the same keys, every leaf `===` (a number's bits, its type)
+    same(a::AbstractDict, b::AbstractDict) = Set(String.(keys(a))) == Set(String.(keys(b))) && all(k -> same(a[k], b[String(k)]), keys(a))
+    same(a::AbstractVector, b::AbstractVector) = length(a) == length(b) && all(same(x, y) for (x, y) in zip(a, b))
+    same(a, b) = a === b || (a isa AbstractString && b isa AbstractString && String(a) == String(b))
+    fit1(r) = Dict{String, Any}(String(k) => v for (k, v) in r if !(String(k) in ("converged", "iterations")))
+    fit2(r) = Dict{String, Any}(String(k) => v for (k, v) in r if !(String(k) in ("successful_retcode", "stats")))
+    function check(path)
+        old = VgtkIO.read_record(path)
+        bytes = read(path)
+        new = read_chrome_evaluation(path)
+        @test read(path) == bytes                                              # the file as it was
+        @test new["schema"] == "experiments/chrome_evaluation/v2.0"
+        @test same(Dict(k => v for (k, v) in old if !(String(k) in ("schema", "fit"))), Dict(k => v for (k, v) in new if !(String(k) in ("schema", "fit"))))
+        fo, fn = old["fit"], new["fit"]
+        @test same(fo["iterations"], fn["max_iter"]) && !haskey(fn, "iterations")
+        @test Set(String.(keys(fn))) == setdiff(union(Set(String.(keys(fo))), Set(["max_iter"])), Set(["iterations"]))
+        pairs_ = [(fo["in_sample"], fn["in_sample"]); haskey(fo, "held_out") ? [(fo["held_out"][p], fn["held_out"][p]) for p in ("even", "odd")] : []]
+        for (a, b) in pairs_
+            @test same(a["converged"], b["successful_retcode"]) && same(a["iterations"], b["stats"]["nsteps"]) && length(b["stats"]) == 1
+            @test same(fit1(a), fit2(b))
+        end
+        for k in keys(fo)
+            String(k) in ("iterations", "in_sample", "held_out") || @test same(fo[k], fn[k])
+        end
+        return length(pairs_)
+    end
+    @test check(projectdir("test", "fixtures", "chrome_evaluation", "eval_v1.0.json")) == 3
+    # a current record reads as it is; a version neither current nor v1.0 is refused, naming the current one
+    v2 = joinpath(mktempdir(), "eval_v2.json")
+    write(v2, JSON.json(_chrome_evaluation_v2(VgtkIO.read_record(projectdir("test", "fixtures", "chrome_evaluation", "eval_v1.0.json")))))
+    @test same(read_chrome_evaluation(v2), VgtkIO.read_record(v2))
+    v3 = joinpath(mktempdir(), "eval_v3.json"); write(v3, replace(read(v2, String), "chrome_evaluation/v2.0" => "chrome_evaluation/v3.0"))
+    @test_throws "experiments/chrome_evaluation/v2.0" read_chrome_evaluation(v3)
+    # the run of record's records (results_root()'s evaluate runs), where bound
+    root = try joinpath(results_root(), "chrome_evaluation", "evaluate") catch; "" end
+    files = isdir(root) ? [joinpath(d, f) for d in readdir(root; join = true) if isdir(d) for f in readdir(d) if startswith(f, "eval_") && endswith(f, ".json")] : String[]
+    if isempty(files)
+        @test_skip "no evaluate run under results_root(): the run of record's records are not bound here"
+    else
+        @test all(f -> check(f) >= 1, files)
+        @info "chrome_evaluation record v1.0: $(length(files)) eval records under $root read through the version step"
+    end
 end

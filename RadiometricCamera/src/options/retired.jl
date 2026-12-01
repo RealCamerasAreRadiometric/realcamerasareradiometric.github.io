@@ -8,10 +8,10 @@ _focus_ab_key_removed(note::AbstractString) =
 const RETIRED_KEYS = (
     ("io", "photosites") => "a RAW photograph is read as one by its file (`load_photo`: VisualGeometryToolkitCore's RawMosaic, its green photosites; " *
                             "`io.channel = \"G\"`), a decoded image as one — never by a flag; delete the key",
-    ("lm", "iterator")   => "the LM is VisualGeometryToolkitCore's one (`lmsolve_chart!`), its damping Levenberg's λ·I (`LM_DAMPING`), no knob; " *
+    ("lm", "iterator")   => "the LM is VisualGeometryToolkitCore's one (its `LevenbergMarquardt`), its damping the algorithm's (`RadiometricCalibration`'s optimizer, Levenberg's λ·I by default); " *
                             "delete the key",
     ("io", "save_init")  => "the start is a step of its own: `bin/refine.jl --stage=start` writes the start record (start.json, state.json, " *
-                            "grid.json | lens.json, masks/; `start_calibration`), `--start=<dir>` refines from it; delete the key",
+                            "grid.json | lens.json, masks/; a `RadiometricCalibration` start), `--start=<dir>` refines from it; delete the key",
     ("masks", "linear_fraction") => "not read since 2026-10-31: the closed-form start runs on the LM's pixels; delete the key",
     ("masks", "lm_fraction") => "retired: the samples are a fixed count of each view's usable observations, " *
                             "`masks.samples_per_view` (a Bernoulli share of the raw grid gave a RAW photosite run half an RGB run's samples)",
@@ -29,11 +29,11 @@ const RETIRED_KEYS = (
     ("edge", "free")     => "the printed edge is never a parameter (its δ and σ_print are held at `edge.ink_spread_mm` and " *
                             "`edge.print_sigma_mm`); delete the key",
     ("refine", "weighting") => "weighting follows the camera's sensor model: give a characterisation with a gain to weight " *
-                            "(`camera.sensor_characterisation`; no flag); delete the key",
+                            "(`camera.sensor_characterization`; no flag); delete the key",
     ("camera", "image_circle_min_hole_area_px") => "the image circle is measured on the rim's log-polar profiles (VisualGeometryToolkitFeatures' " *
                             "`detect_image_circle`), with no dark-region hull and no hole to drop; delete the key",
     ("camera", "image_circle_frames") => "the image region is a step of its own, per capture set: its record " *
-                            "(`measure_image_region` → `save_image_region`, rc/image_region/v1.0) is named by `camera.lens_coverage`, or the " *
+                            "(`measure_image_region` → `save_image_region`, rc/image_region/v2.0) is named by `camera.lens_coverage`, or the " *
                             "lens lights the whole sensor: `camera.lens_coverage = \"sensor\"`",
     ("camera", "image_circle_outlier_halfwidth_px") => "a setting of the image-region step (`measure_image_region`'s `outlier_halfwidth_px`), " *
                             "not of a run: the run reads the step's record through `camera.lens_coverage`; delete the key",
@@ -60,7 +60,7 @@ const RETIRED_KEYS = (
     # ONE word for a spline's free values, "node", and ONE key for how many, `node_count`
     ("vignetting", "coefficients") => "renamed `[vignetting] node_count` (the stack's one word for a spline's free values, node): node_count = 16",
     ("focus", "nodes")   => _focus_ab_key_removed(" (the key was a direction chart's node count); delete the key"),
-    ("lm", "xtol")       => "renamed `[lm] xtol_rel` (VisualGeometryToolkitCore's relative step test, Ceres' parameter " *
+    ("lm", "xtol")       => "renamed `xtol_rel`, in `[levenberg_marquardt.stops]` (version 1: `[lm]`; VisualGeometryToolkitCore's relative step test, Ceres' parameter " *
                             "tolerance, under VisualGeometryToolkitCore's name; the absolute step test is VisualGeometryToolkitCore's of record, no key): xtol_rel = 1.0e-8",
     ("focus", "node_rho_max") => "renamed `[focus] lens_coverage_scale` (the same scaling of the lens coverage about its centre as " *
                             "`[masks] lens_coverage_scale`, `_scaled_coverage`): lens_coverage_scale = 0.9",

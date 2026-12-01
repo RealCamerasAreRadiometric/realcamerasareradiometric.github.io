@@ -4,7 +4,7 @@
 #   L_c(𝐱, ω; Θ_r) ≈ (1/N) Σ_{i=1}^{N} f_c^CT(𝐱, ω_o, ω′_i; Θ_m) L_c^SVSH(𝐱, ω′_i; Θ_l) |cos α′(ω′_i)| / PDF(𝐧_i, ω_o; 𝛂)
 #
 # where ω is the direction from the aperture point to the board point 𝐱 (the paper's second argument
-# π̂⁻¹(𝐩, 𝐚) − 𝐚) and ω_o = −ω the outgoing direction of the BRDF, with 𝐧_i ~ D^v(⋅, ω_o; 𝛂(𝐛)),
+# backproject(𝐩, 𝐚) − 𝐚) and ω_o = −ω the outgoing direction of the BRDF, with 𝐧_i ~ D^v(⋅, ω_o; roughness(𝐛)),
 # ω′_i = 2(ω_o⋅𝐧_i)𝐧_i − ω_o. The only surface is the planar
 # board, so 𝐱′(𝐱, ω′) lies on the light sphere (single bounce). The uniform draws
 # come from a counter-based hash of a `SampleKey` (view, pixel, sub-pixel, aperture
@@ -49,12 +49,11 @@ end
 @inline _unit_eps(::Type{T}) where {T} = T(1//1000000000)
 
 """
-    draws(sampler, [::Type{T} = Float64,] h_or_key, i) -> (u₁, u₂)
+    draws([::Type{T} = Float64,] sampler, h_or_key, i) -> (u₁, u₂)
 
-Two `T`-typed uniforms in (0, 1) for sample `i` of a key hash `h` (counter-based, stateless). The type follows the sampler (Julia's
-order, as `rand(rng, T, dims)`: the sampler is the random stream).
+Two `T`-typed uniforms in (0, 1) for sample `i` of a key hash `h` (counter-based, stateless). The type leads (signatures.md).
 """
-@inline function draws(s::RadianceSampler, ::Type{T}, h::UInt64, i::Integer) where {T}
+@inline function draws(::Type{T}, s::RadianceSampler, h::UInt64, i::Integer) where {T}
     lo = _unit_eps(T); hi = one(T) - lo
     if s.hammersley
         u1, u2 = hammersley(T, i, s.N)
@@ -67,8 +66,8 @@ order, as `rand(rng, T, dims)`: the sampler is the random stream).
     h2 = _mix64(h1)
     return clamp(_bits_to_unit(T, h1), lo, hi), clamp(_bits_to_unit(T, h2), lo, hi)
 end
-@inline draws(s::RadianceSampler, ::Type{T}, k::SampleKey, i::Integer) where {T} = draws(s, T, key_hash(s, k), i)
-@inline draws(s::RadianceSampler, h_or_key::Union{UInt64, SampleKey}, i::Integer) = draws(s, Float64, h_or_key, i)
+@inline draws(::Type{T}, s::RadianceSampler, k::SampleKey, i::Integer) where {T} = draws(T, s, key_hash(s, k), i)
+@inline draws(s::RadianceSampler, h_or_key::Union{UInt64, SampleKey}, i::Integer) = draws(Float64, s, h_or_key, i)
 
 """Direction with local coordinates `(x, y, z)` in the frame `(t, b, n)`."""
 @inline local_to_world(t, b, n, x, y, z) = x * t + y * b + z * n
@@ -110,7 +109,7 @@ the printed edge) at the DESIGN point the physical 𝐛 shows, blending ink ↔ 
 @inline function _radiance_material(bd::TexturedTarget, m::Material, 𝐛::StaticVector{2})
     ρ = printed_albedo(bd, design_chart(bd, 𝐛))
     wv = texture_weight(ρ)
-    return ρ, 𝛂(m, wv), 𝛈(m, wv)
+    return ρ, roughness(m, wv), refractive_index(m, wv)
 end
 """`L_c`'s Monte-Carlo estimator at its local inputs: the albedo ρ, roughness α, refractive indices η, the outgoing direction ω_l
 (board frame, facing: ω_l[3] > 0) and the board point 𝐱; `Tz` its element type. μ and the lighting enter as they are."""
@@ -122,7 +121,7 @@ end
     Tu = typeof(ForwardDiff.value(zero(Tz)))
     pdf_guard = eps(Tu) * Tu(10000)
     for i in 1:s.N
-        u₁, u₂ = draws(s, Tu, h, i)
+        u₁, u₂ = draws(Tu, s, h, i)
         𝐧_h = sample_visible_normal(α, ω_l, u₁, u₂)
         ω′ = reflect(ω_l, 𝐧_h)
         cosα′ = ω′[3]
@@ -162,12 +161,12 @@ function radiance_parts(bd::TexturedTarget, m::Material, lt::EnvironmentLight{<:
     ω_l[3] <= 0 && return RadianceParts{J, T, 3J}(Bd, Bs)
     ρ = printed_albedo(bd, design_chart(bd, 𝐛))   # the texture (or the printed edge) at the DESIGN point the physical 𝐛 shows
     wv = texture_weight(ρ)                                                # the texture value blends ink ↔ no ink
-    α = 𝛂(m, wv); η = 𝛈(m, wv)
+    α = roughness(m, wv); η = refractive_index(m, wv)
     h = key_hash(s, key)
     Tu = typeof(ForwardDiff.value(zero(T)))
     pdf_guard = eps(Tu) * Tu(10000)
     for i in 1:s.N
-        u₁, u₂ = draws(s, Tu, h, i)
+        u₁, u₂ = draws(Tu, s, h, i)
         𝐧_h = sample_visible_normal(α, ω_l, u₁, u₂)
         ω′ = reflect(ω_l, 𝐧_h)
         cosα′ = ω′[3]

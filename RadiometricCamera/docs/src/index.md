@@ -15,7 +15,7 @@ identifiers.
 
 - **The radiometric camera** around any chief-ray model: VisualRadiometryToolkitCore's `RadiometricCameraModel`, re-exported
   here (the geometric camera, the focus surface `Focus`, the aperture radius and the vignetting — `TensorProductVignetting` or
-  `RadialVignetting` — as one object), and its radiometric back-projection `π̂⁻¹`. RadiometricCamera adds the calibration's gauge
+  `RadialVignetting` — as one object), and its radiometric back-projection (`backproject(camera, 𝐩, 𝐚)`, the paper's π̂⁻¹). RadiometricCamera adds the calibration's gauge
   pin of the vignetting [`center_constraint`](@ref), the render of a photograph — the camera at a pose — [`render_view`](@ref), and
   the calibration below.
 - **The board**: the printed board, VisualRadiometryToolkitCore's `TexturedTarget`, with its own state (its warping, printed edge and in-plane print error: `TargetState`), its radiometry
@@ -23,15 +23,16 @@ identifiers.
   spherical-harmonics `EnvironmentLight`.
 - **Image formation**: the radiant flux of a pixel [`Φ_pixel`](@ref) and the render [`render_view`](@ref), by fixed quadrature
   rules on the pixel and the aperture and a Monte Carlo radiance with common random numbers.
-- **Calibration**: the [`CalibrationState`](@ref), the closed-form solves of the blocks the flux is linear in
-  ([`solve_linear_blocks!`](@ref)), and the joint Levenberg–Marquardt with pathwise Jacobians ([`run_lm!`](@ref),
-  [`run_lm_grid!`](@ref)) on a CUDA GPU (the default device) or the CPU, its residuals whitened when a RAW photograph's sensor model
+- **Calibration**: the refinement's problem (its [`CalibrationData`](@ref) and [`CalibrationParameters`](@ref)), the closed-form refines of the blocks the flux is linear in
+  ([`RadiometryBlocks`](@ref) on [`RadiometryData`](@ref): [`RadiometryBlockDescent`](@ref), [`JointRadiometry`](@ref) of an optimizer, their sweeps a
+  `ToleranceStops`), and the joint Levenberg–Marquardt with pathwise Jacobians (per view, or per tile for the
+  grid model; the optimizer a [`RadiometricRefinement`](@ref)'s) on a CUDA GPU (the default device) or the CPU, its residuals whitened when a RAW photograph's sensor model
   has a noise variance law ([`photo_set`](@ref RadiometricCamera.photo_set): VisualGeometryToolkitCore's `SensorModel` resolved by the
   photograph's EXIF).
-- **The pipeline**: real sessions in, through a start ([`start_calibration`](@ref), its record [`save_calibration_start`](@ref) /
-  [`load_calibration_start`](@ref)), the refinement ([`refine_calibration!`](@ref)) and its records out
-  ([`save_radiometric_calibration`](@ref)) — or [`calibrate`](@ref) in one call — configured by one TOML file ([`PipelineOptions`](@ref),
-  defaults `configs/default.toml`); the driver is `bin/refine.jl`; the API surface: [API surface](api/surface.md).
+- **The pipeline**: real sessions in, through the calibration ([`RadiometricCalibration`](@ref), solved by VisualGeometryToolkitCore's
+  `init` — the start, its record [`save_calibration_start`](@ref) / [`load_calibration_start`](@ref) — and `solve!`, the refinement) and its records out
+  ([`save_radiometric_calibration`](@ref)) — or one `solve` of its problem ([`CalibrationPhotographs`](@ref)) — configured by one TOML file ([`read_calibration`](@ref): the run's [`RunOptions`](@ref), the [`CalibrationSettings`](@ref), the optimizer and the
+  solve's stops; defaults `configs/default.toml`); the driver is `bin/refine.jl`; the API surface: [API surface](api/surface.md).
 
 Its design is explained in [The radiometric camera model](guide/model.md): the model in the paper's symbols, the identifier ↔
 symbol table, and the data conventions (COLMAP pixels, metres, the camera frame).
@@ -58,12 +59,13 @@ board covers, through the camera's aperture and focus surface.
 using CUDA                                    # the GPU when there is one: the default device (else the CPU with a warning)
 using RadiometricCamera, VisualGeometryToolkitCore, VisualRadiometryToolkitCore
 using RadiometricCamera: RenderSettings, compute_mask, render_view, sphere_radius, Φ_pixel
-using VisualRadiometryToolkitCore: Material, 𝔟
+using VisualRadiometryToolkitCore: Material, with_facing
+using VisualGeometryToolkitCore: centroid
 
 # A printed 2 m × 2 m checkerboard of 8 × 8 squares, and a 320 × 240 px fisheye
 # camera (VisualGeometryToolkitCore's double-sphere lens) 1.5 m in front of it, looking at it.
 texture = [Float64(isodd(fld(i - 1, 32) + fld(j - 1, 32))) for i in 1:256, j in 1:256, c in 1:3]
-board = TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], texture; facing = [0.0, 0.0, 1.5])
+board = with_facing(TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], texture), [0.0, 0.0, 1.5])
 sz = Size2(320, 240)                          # the image, in pixels
 K = CameraCalibrationMat(412.0, sz)   # focal length 412 px, principal point at the centre
 geometric = BoundedCamera(CameraModel(K; lens = Lens(DoubleSphere(0.25, 0.4))), sz)
@@ -73,7 +75,7 @@ geometric = BoundedCamera(CameraModel(K; lens = Lens(DoubleSphere(0.25, 0.4))), 
 camera = RadiometricCameraModel(geometric; focus = 1.5, aperture_radius = 0.04)
 # The photograph's pose, camera → world, metres: lookat_pose(camera centre, the point it looks at, the world's up direction, which fixes the roll)
 pose = lookat_pose(Vec3(0.05, -0.05, 1.5), Vec3(0.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0))
-light = EnvironmentLight(SphericalHarmonicMap(1.0, 2), 𝔟(board), sphere_radius(𝔟(board), [pose.t]))   # VisualRadiometryToolkitCore's light, L ≡ 1
+light = EnvironmentLight(SphericalHarmonicMap(1.0, 2), centroid(board), sphere_radius(centroid(board), [pose.t]))   # VisualRadiometryToolkitCore's light, L ≡ 1
 settings = RenderSettings(; n_𝐩 = 2, n_ρ = 3, n_φ = 8, N = 4)
 mask = compute_mask(camera, pose, board, settings; δ = 0.02)   # on the default device: the GPU, else the CPU
 img = render_view(1, camera, pose, Material(), light, board, settings, mask)   # photograph 1 (its index keys its Monte Carlo samples)

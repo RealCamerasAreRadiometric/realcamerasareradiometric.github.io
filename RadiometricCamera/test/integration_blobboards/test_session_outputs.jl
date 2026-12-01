@@ -5,11 +5,11 @@
 # LensSim fisheye render of blob board 291 with rendered board-UV truth). The records are test/fixtures/lenssim_fisheye3/session_io,
 # written once by CaliBlobs' scripts/migrate_rc_session.jl from the BlobBoards session export of this fixture (README there):
 #   1 camera.json → the division camera as Core's pixel camera (Division)                                                vs golden
-#   3 the grid init sampled from that camera (Core's quasi-interpolation, `grid_model`) vs the division camera
+#   3 the grid init sampled from that camera (Core's quasi-interpolation, `GridStart`) vs the division camera
 #   4 target_poses.json → Blender world (similarity on the board frame) vs the true poses                      vs golden
 #   5 load_session (the photo pipeline's loader of the records) for every lens option
 #   6 held-out evaluation of the division camera and the grid init on 3 test views: dense lattice of true board points, pose refit
-#     per view (VisualGeometryToolkitEstimation's refine_absolute_pose on RC's bearing correspondences), bearing error in px  vs golden
+#     per view (RC's _refined_pose on its bearing correspondences: Core's LevenbergMarquardt on Estimation's BearingPoseProblem), bearing error in px  vs golden
 #   7 RC_MIG_REFINE=1: a radiometric refinement from the records (RC_MIG_REFINE_ITERATIONS iterations, default 2; the held-out error per
 #     iteration from its checkpoints) (bin/refine.jl --config, blob front-end, GPU): rel-RMS not
 #     increasing, small grid drift                                                                              vs golden
@@ -19,6 +19,7 @@
 #   env RC_MIG_FIX=<fixture dir> RC_MIG_WORK=<run dir> [RC_MIG_REFINE=1 [RC_MIG_REFINE_ITERATIONS=30]] julia --project=test/integration_blobboards test/integration_blobboards/test_session_outputs.jl
 using Test, RadiometricCamera, StaticArrays, LinearAlgebra, Statistics, Printf
 using RadiometricCamera: chief_ray
+using RadiometricCamera: in_domain, _image_start, grid_dims       # public, not exported (D13)
 import TOML
 import FileIO                                                   # EXR truth maps via ImageIO / OpenEXR (the harness environment)
 const RC = RadiometricCamera
@@ -153,7 +154,7 @@ function truth_lattice(nm; stride = 6)
     return 𝐩s, Xs
 end
 """Hold-out score of a lens on one view: true board points `Xs` (world) seen at pixel positions `𝐩s`; the pose is refit through
-the lens (Estimation's refine_absolute_pose from (R0, t0), trimmed at 5 × median), the error is the bearing angle × f_px — the metric of the
+the lens (RC's _refined_pose from (R0, t0), trimmed at 5 × median), the error is the bearing angle × f_px — the metric of the
 experiments' hold-out tables. Returns (errors in px, fraction of points kept)."""
 function holdout_errors(lens, f_px, 𝐩s, Xs, R0, t0)
     vs = [normalize(chief_ray(lens, 𝐩)) for 𝐩 in 𝐩s]
@@ -164,11 +165,11 @@ function holdout_errors(lens, f_px, 𝐩s, Xs, R0, t0)
     return err(keep), length(keep) / length(Xs)
 end
 
-"""The world → camera pose `(R, t)` refined against unit rays: VisualGeometryToolkitEstimation's refine_absolute_pose on the package's
-bearing correspondences."""
+"""The world → camera pose `(R, t)` refined against unit rays: RC's `_refined_pose` (Core's LevenbergMarquardt on
+Estimation's BearingPoseProblem) on the package's bearing correspondences."""
 function refine_pose(Xs, vs, R0, t0)
     guess = VgtkCore.EuclideanMap(SMatrix{3, 3, Float64}(R0), SVector{3, Float64}(t0); check = false)
-    p = VgtkCore.estimate(RC.VgtkEstimation.refine_absolute_pose(guess, RC._ray_correspondences(Xs, vs); optimization_strategy = nothing))
+    p = RC._refined_pose(guess, RC._ray_correspondences(Xs, vs)).u     # (the refine's FitResult: its pose)
     return SMatrix{3, 3, Float64}(p.R), SVector{3, Float64}(p.t)
 end
 
@@ -184,7 +185,7 @@ tposes = VgtkIO.load(VgtkCore.TargetPoses, joinpath(SES, "target_poses.json"))
 try
 @testset "RadiometricCamera consumers of the session records (stage C)" begin
     @testset "0 fixture conventions" begin
-        @test (RW, RH) == (1024, 1024) && String(camj.pixel_frame) == "colmap"
+        @test (RW, RH) == (1024, 1024) && String(camj.units.pixel) == "colmap"   # the envelope's pixel frame (IO 0.11: `units.pixel`, the record read through its migration)
         @test abs(X0 + 65.00933) < 1e-3 && abs(YTOP - 65.00933) < 1e-3 && abs(WP - 130) < 1e-3   # the board-291 export as checked in
         @test chart_of_mm(SVector(X0, YTOP)) ≈ SVector(0.0, 0.0) atol = 1e-12
         @test chart_of_mm(SVector(X0 + WP, YTOP - HP)) ≈ SVector(1.0, 1.0) atol = 1e-12
@@ -208,8 +209,8 @@ try
         check_golden("refined.residual_median_px", resid, 0.03)
     end
 
-    g35 = grid_model(bblens, 35, 35)
-    @testset "3 the grid init sampled from the camera (grid_model) vs the division camera" begin
+    g35 = _image_start(bblens, (35, 35)).camera
+    @testset "3 the grid init sampled from the camera (GridStart) vs the division camera" begin
         angs = Float64[]
         for x in 0.05:0.05:0.95, y in 0.05:0.05:0.95
             p = SVector(x * RW, y * RH); (in_domain(bblens, p) && hypot(x - 0.5, y - 0.5) <= 0.4) || continue
@@ -244,6 +245,7 @@ try
             d = RC.load_session(SES, IMG; lens, focus_init = :board_center, downsample = 8, texture_downsample = 8)
             @test length(d.poses) == length(VIEWS) && d.names == ["train_0$(k).png" for k in eachindex(VIEWS)]
             @test size(d.targets[1]) == (RH ÷ 8, RW ÷ 8, 3)
+            @test lens === :camera ? d.lens_start === nothing : d.lens_start isa VgtkCore.FitResult && d.lens_start.u === d.lens₀   # the grid start's record, propagated
             # the records' world is board 291's frame in metres (the 130 mm board standing in for the render's 2 m one): the loader's
             # consistency is what is tested, not the scale
             @info "load_session" lens focus_distance_m = d.𝔱₀ image_distance_m = d.d_s
@@ -295,14 +297,15 @@ try
             # the records' world is in board-291 metres (the 2 × 2 m Blender board rendered as the 130 mm board), so the camera is
             # scaled with it: sensor 36 → 2.34 mm, f 15 → 0.975 mm, f/2.8 as rendered; the focus plane starts through the mean board centre
             RCP = RadiometricCamera
-            opts = PipelineOptions(; io = RCP.IOOptions(; images = IMG, out = OUT, linearize = true, checkpoint_each = true),
-                                   frontend = RCP.FrontendOptions(; type = RCP.BlobFrontend, session = SES, texture_downsample = 4),
-                                   camera = RCP.CameraOptions(; sensor_mm = 2.34, f_mm = 0.975, fnumber = 2.8), grid = RCP.GridOptions(; lattice = RCP.NodeCountLattice(), node_count = 1225),   # 35 · 35 (grid.size retired, RC 0.11.4): the goldens below were recorded on the fitted 35 × 35 lattice — re-record them when this branch first runs
-                                   masks = RCP.MaskOptions(; samples_per_view = 3000, seed = 1),
-                                   rendering = RCP.RenderingOptions(; N = 4, n_rho = 2, n_phi = 6, n_p = 2),
-                                   lm = RCP.LMOptions(; max_iter = REFINE_ITERATIONS, max_time = Float64(max(1200, 600 * REFINE_ITERATIONS))))
+            run = RCP.RunOptions(; io = RCP.IOOptions(; images = IMG, out = OUT, linearize = true, checkpoint_each = true),
+                                 frontend = RCP.FrontendOptions(; type = RCP.BlobFrontend, session = SES, texture_downsample = 4),
+                                 camera = RCP.CameraOptions(; sensor_mm = 2.34, f_mm = 0.975, fnumber = 2.8))
+            settings = RCP.CalibrationSettings(; grid = RCP.GridOptions(; lattice = RCP.NodeCountLattice(), node_count = 1225),   # 35 · 35 (grid.size retired, RC 0.11.4): the goldens below were recorded on the fitted 35 × 35 lattice — re-record them when this branch first runs
+                                             masks = RCP.MaskOptions(; samples_per_view = 3000, seed = 1),
+                                             rendering = RCP.RenderingOptions(; N = 4, n_rho = 2, n_phi = 6, n_p = 2))
+            stops = RCP._calibration_stops(; max_iter = REFINE_ITERATIONS, max_time = Float64(max(1200, 600 * REFINE_ITERATIONS)))
             config = joinpath(WORK, "refine_smoke.toml")
-            open(io -> TOML.print(io, RCP.config_dict(opts)), config, "w")
+            open(io -> TOML.print(io, RCP.config_dict(run, settings, RCP.RadiometricCalibration(RCP.RadiometricRefinement()), stops)), config, "w")
             cmd = Cmd(addenv(`$(Base.julia_cmd()) --project=$HARNESS_ENV $(joinpath(RC_ROOT, "bin", "refine.jl")) --config=$config`,
                              "CUDA_VISIBLE_DEVICES" => get(ENV, "CUDA_VISIBLE_DEVICES", "1")))
             @test run_logged(cmd, log)

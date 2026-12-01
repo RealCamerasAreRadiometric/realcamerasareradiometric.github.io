@@ -43,7 +43,13 @@
     e = refused(c -> c["compare"] = merge(cmp, Dict("runs" => Dict("new" => "short"))));   @test e isa ArgumentError && occursin("runs", e.msg)
     e = refused(c -> c["compare"] = merge(cmp, Dict("crop_mm" => [1.0, 2.0])));  @test e isa ArgumentError && occursin("crop_mm", e.msg)
     e = refused(c -> c["texture"]["pixel_fraction"] = 1.5);                   @test e isa ArgumentError && occursin("pixel_fraction", e.msg)
-    e = refused(c -> c["texture"]["cgls_rtol"] = 1.0);                        @test e isa ArgumentError && occursin("cgls_rtol", e.msg)
+    # the CGLS's stops: [cgls.stops] (version 2); a version-1 file's [texture] cgls_max_iter / cgls_rtol read through the converter
+    @test cgls_stops(load_texture_recovery_config(projectdir("configs", "experiments", "texture_recovery_14mm_small.toml"))) === VgtkCore.ToleranceStops(; max_iter = 500, rtol = 1.0e-6)
+    v1 = refused(c -> (delete!(c, "config_version"); c["texture"]["cgls_max_iter"] = 7; c["texture"]["cgls_rtol"] = 1.0e-5; delete!(c, "cgls")))
+    @test v1 === nothing
+    e = refused(c -> c["cgls"]["stops"]["rtol"] = 1.0);                      @test e isa ArgumentError && occursin("rtol", e.msg)
+    e = refused(c -> c["cgls"]["stops"]["max_iter"] = 0);                    @test e isa ArgumentError && occursin("max_iter", e.msg)
+    e = refused(c -> c["texture"]["cgls_rtol"] = 1.0e-6);                    @test e isa ArgumentError
     e = refused(c -> c["texture"]["regularization_weights"] = [0.1, 0.1]);    @test e isa ArgumentError && occursin("regularization_weights", e.msg)
     e = refused(c -> c["texture"]["regularization_weights"] = Float64[]);     @test e isa ArgumentError && occursin("regularization_weights", e.msg)
     e = refused(c -> c["texture"]["centre_rho"] = 0.7);                       @test e isa ArgumentError && occursin("centre_rho", e.msg)
@@ -103,13 +109,13 @@ end
     b = A * xt
     op = VgtkCore.PenalizedOperator(A, D; device = VgtkCore.KA.CPU())
     m̄ = VgtkCore.mean_positive_eigenvalue(D); scale = VgtkCore.penalty_scale(sum(abs2, nonzeros(A)), TW * TH, m̄); β = 0.3
-    sw = page_solves(op, b, fill(0.5, TW * TH); scale, weights = [β, 0.01, 1.0], rtol = 1e-12, maxit = 5000)
-    @test sw.main.converged && maximum(abs.(sw.main.x .- xt)) < 1e-6
+    sw = page_solves(op, b, fill(0.5, TW * TH); scale, weights = [β, 0.01, 1.0], stops = VgtkCore.ToleranceStops(; rtol = 1e-12, max_iter = 5000))
+    @test VgtkCore.successful_retcode(sw.main) && maximum(abs.(Array(sw.main.u) .- xt)) < 1e-6
     xd = (Matrix(A' * A) + β * scale * Matrix(D' * D)) \ (A' * b)
-    @test sw.reg[1].converged && maximum(abs.(sw.reg[1].x .- xd)) < 1e-6
-    @test norm(D * sw.reg[3].x) < norm(D * sw.reg[2].x)                    # the heavier weight is the smoother texture
-    cap = page_solves(op, b, fill(0.5, TW * TH); scale, weights = Float64[], rtol = 1e-14, maxit = 3)
-    @test !cap.main.converged && cap.main.iterations == 3
+    @test VgtkCore.successful_retcode(sw.reg[1]) && maximum(abs.(Array(sw.reg[1].u) .- xd)) < 1e-6
+    @test norm(D * Array(sw.reg[3].u)) < norm(D * Array(sw.reg[2].u))                    # the heavier weight is the smoother texture
+    cap = page_solves(op, b, fill(0.5, TW * TH); scale, weights = Float64[], stops = VgtkCore.ToleranceStops(; rtol = 1e-14, max_iter = 3))
+    @test !VgtkCore.successful_retcode(cap.main) && cap.main.stats.nsteps == 3
     # the roles by index, the cells and their coverage
     @test split_roles(10, 5) == [:val, :fit, :fit, :fit, :test, :val, :fit, :fit, :fit, :test]
     @test_throws ArgumentError split_roles(10, 2)
@@ -174,16 +180,16 @@ end
     Rxyz(a, b, c) = SMatrix{3, 3, Float64}(VgtkCore.Rotations.RotXYZ(a, b, c))
     CT = BlobBoards.CoordinateTransformations                                        # BlobBoards' frame maps (AffineMap)
     # BlobBoards' example board (its artifact) and its print raster (box-averaged ×8, ≈ 150 dpi); a camera with a strong division lens,
-    # and its SplineLens BoundedCamera (Estimation's fit_camera over the sensor): the camera held fixed is the spline
+    # and its SplineLens BoundedCamera (Estimation's CameraRegression over the sensor): the camera held fixed is the spline
     bjson = joinpath(BlobBoards.example_data(:boards), "blob_board_028_fd896.json")
     board = BlobBoards.load_board(bjson)
-    raster = BlobBoards._board_raster(board.image_path, board.bundle, board.config_hash; density = board.density)
+    raster = BlobBoards.board_raster(board)
     k = 8; r8 = [sum(Float32(raster[(i - 1) * k + a, (j - 1) * k + b]) for a in 1:k, b in 1:k) / k^2 for i in 1:(size(raster, 1) ÷ k), j in 1:(size(raster, 2) ÷ k)]
     world_to_r8 = CT.AffineMap(SMatrix{2, 2, Float64}(1 / k, 0, 0, 1 / k), SVector(0.0, 0.0)) ∘ CT.AffineMap(board.bundle, :world, :pixel; density = board.density)
     W, H = 1200, 900
     model = VgtkCore.CameraModel(VgtkCore.LogicalIntrinsics(VgtkCore.CameraCalibrationMat(900.0VgtkCore.px, [600.0VgtkCore.px, 450.0VgtkCore.px])), VgtkCore.Division(-0.2, -0.05))
-    spline = VgtkCore.BoundedCamera(VgtkCore.estimate(VgtkEstimation.fit_camera(VgtkCore.SplineLens, VgtkCore.BoundedCamera(model, VgtkCore.Size2(W, H)),
-                                                                                  VgtkCore.Rect(0.0, 0.0, Float64(W), Float64(H)); tolerance = 1.0e-2)), VgtkCore.Size2(W, H))
+    spline = VgtkCore.BoundedCamera(VgtkCore.solve(VgtkCore.EstimationProblem(VgtkEstimation.CameraRegressionProblem(VgtkCore.SplineLens, VgtkCore.BoundedCamera(model, VgtkCore.Size2(W, H)),
+                                                                                  VgtkCore.Rect(0.0, 0.0, Float64(W), Float64(H)))), VgtkEstimation.CameraRegression(; tolerance = 1.0e-2)).u, VgtkCore.Size2(W, H))
     # a photograph of the board (board world → camera, mm; the camera on the printed side) through the spline: every pixel's ray onto
     # the board's plane, the raster sampled bilinearly
     function photograph(R, t)
@@ -218,8 +224,9 @@ end
     @test maximum(page.residuals_mm) < 1e-9
     @test VgtkCore.rotation(page.map) ≈ Rxyz(π, 0.0, 0.0) atol = 1e-12
     # BlobBoards' pose arm, configured by its own [find_boards] table; a non-pose geometry and a bare model are refused
-    table = Dict{String, Any}("geometry" => Dict{String, Any}("type" => "pose", "outlier_halfwidth" => 5.0, "min_inliers" => 6,
-                                                            "local_optimization_strategy" => Dict{String, Any}("type" => "student_t_uniform")))
+    table = Dict{String, Any}("geometry" => Dict{String, Any}("type" => "pose", "min_inliers" => 6,
+                                                            "ransac" => Dict{String, Any}("scoring" => Dict{String, Any}("type" => "student_t_uniform", "outlier_halfwidth" => 5.0),
+                                                                                          "local_optimization_strategy" => Dict{String, Any}("type" => "student_t_uniform"))))
     cpu = BlobBoards.KernelAbstractions.CPU()
     finder = board_finder(bjson, spline, table; gallery = joinpath(dir, "gallery.jld2"), device = cpu)
     @test finder.config.geometry isa BlobBoards.PoseGeometry && finder.config.geometry.camera === spline && finder.board.uid == board.uid
@@ -263,7 +270,7 @@ end
     W, H = 240, 180
     cam0 = VgtkCore.BoundedCamera(VgtkCore.CameraModel(VgtkCore.LogicalIntrinsics(VgtkCore.CameraCalibrationMat(SMatrix{3, 3}(600.0, 0, 0, 0, 600.0, 0, 120.0, 90.0, 1))),
                                                        VgtkCore.Lens(VgtkCore.DoubleSphere(0.2, 0.3))), VgtkCore.Size2(W, H))
-    focus0 = RC.Focus(RC.FocusSpline(VgtkCore.grid_nodes(3, VgtkCore.Rect(0, 0, W, H))), fill(1 / 0.45, 9))
+    focus0 = VrtkCore.Focus(VrtkCore.FocusSpline(VgtkCore.grid_nodes(3, VgtkCore.Rect(0, 0, W, H))), fill(1 / 0.45, 9))
     vig = VrtkCore.TensorProductVignetting((3, 3), VgtkCore.Rect(0, 0, W, H); degree = 2)
     camera = RC.RadiometricCameraModel(cam0, focus0, 0.004, vig)
     sett = RC.RenderSettings(; n_𝐩 = 1, n_ρ = 2, n_φ = 6)
@@ -274,8 +281,8 @@ end
     PNGFiles.save(joinpath(sheetdir, "texture.png"), [RGB{N0f16}(design[i, j], design[i, j], design[i, j]) for j in 1:TH, i in 1:TW])
     save_sheet_target(sheetdir; page_mm = (60.0, 84.0), blobs_mm = Dict(1 => SVector(5.0, 5.0)))
     sheet = read_sheet(sheetdir)
-    rad = RC.TargetRadiometry(RC.Material(; roughness_ink = 0.12, roughness_paper = 0.35, refractive_index_ink = 1.65, refractive_index_paper = 1.33, diffuse_weight = 0.4), RC.TargetState(; edge = [0.021, 0.034]))
-    target = RC.RadiometricTarget(nothing, zero(SVector{RC.HEIGHT_NC, Float64}), 1.0, rad)
+    rad = RC.TargetRadiometry(VrtkCore.Material(; roughness_ink = 0.12, roughness_paper = 0.35, refractive_index_ink = 1.65, refractive_index_paper = 1.33, diffuse_weight = 0.4), VrtkCore.TargetState(; edge = [0.021, 0.034]))
+    target = RC.RadiometricTarget(nothing, zero(SVector{VrtkCore.HEIGHT_NC, Float64}), 1.0, rad)
     # five photographs (roles val, fit, fit, fit, test) of the sheet from 0.30–0.42 m (the sheet ≈ 100–130 px wide, defocused: the focus
     # is at 0.45 m), the camera on the printed side; world → camera
     Rx(a) = SMatrix{3, 3}(1.0, 0, 0, 0, cos(a), sin(a), 0, -sin(a), cos(a)); Ry(a) = SMatrix{3, 3}(cos(a), 0, -sin(a), 0, 1.0, 0, sin(a), 0, cos(a))
@@ -293,10 +300,10 @@ end
     # the entry point refuses what the camera was not calibrated under: a characterisation for a camera of decoded images; a camera
     # calibrated on RAW photosites under a record given these decoded photographs
     @test_throws "calibrated without a sensor characterisation" sheet_scene(cc, target, sheet, joinpath(sheetdir, "texture.png"), imgdir, poses, W, H;
-                                                                          characterisation = joinpath(sheetdir, "texture.png"))
+                                                                          characterization = joinpath(sheetdir, "texture.png"))
     raw_cc = RC.CalibratedCamera(camera, RC.ObservationModel(RC.SensorRecord(repeat("ab", 32)), RC.Photosites(), :G), sett)
     @test_throws "calibrated on RAW photographs" sheet_scene(raw_cc, target, sheet, joinpath(sheetdir, "texture.png"), imgdir, poses, W, H;
-                                                             characterisation = joinpath(sheetdir, "texture.png"))
+                                                             characterization = joinpath(sheetdir, "texture.png"))
     # texture recovery reads its photographs through the entry point alone: no second decode path in its source
     src = read(srcdir("texture_recovery.jl"), String)
     @test !occursin("photo_observations(", src) && !occursin("load_photo(", src) && occursin("RC.observe(ctx.photos", src)
@@ -310,11 +317,11 @@ end
     @test 0.2 * s1.masked < length(s2.px) < 0.4 * s1.masked
     # the footprint (one row of page_rows, the KernelAbstractions kernel on the CPU backend): the pinhole's is the chief ray's bilinear
     # texels times V (the pixel-centre quadrature); the learned one spreads, sums to V
-    u, v = Int.(s1.px[length(s1.px) ÷ 2][1:2]); Vuv = ctx.camera.vignetting(RC.𝐩_of_pixel(u, v))
+    u, v = Int.(s1.px[length(s1.px) ÷ 2][1:2]); Vuv = ctx.camera.vignetting(VrtkCore.sensor_position(u, v))
     row(camera) = (R = page_rows(ctx, [(1, u, v)], camera, (; all = [true]), Dict(1 => [1]); device = VgtkCore.KA.CPU()); (R.kept[1], R.blocks.all.A[1, :]))
     okp, rp = row(variant_camera(ctx, "pinhole"; pinhole_r = 1e-9))
-    o, d = RC.world_ray(ctx.camera, ctx.poses[1], RC.𝐩_of_pixel(u, v), SVector(0.0, 0.0, 0.0)); sr, 𝐱 = RC.intersect_board(ctx.rays, o, d)
-    tw = Dict(texel_weights(RC.chart(ctx.bd, 𝐱), TW, TH))
+    o, d = VrtkCore.world_ray(ctx.camera, ctx.poses[1], VrtkCore.sensor_position(u, v), SVector(0.0, 0.0, 0.0)); sr, 𝐱 = VrtkCore.intersect_board(ctx.rays, o, d)
+    tw = Dict(texel_weights(VgtkCore.chart(ctx.bd, 𝐱), TW, TH))
     @test okp && sum(rp) ≈ Vuv && all(isapprox(Vuv * get(tw, t, 0.0), rp[t]; atol = 1e-9) for t in findall(!iszero, rp))
     okl, rl = row(variant_camera(ctx, "learned"; pinhole_r = 1e-9))
     @test okl && sum(rl) ≈ Vuv && nnz(rl) > nnz(rp)
@@ -326,13 +333,13 @@ end
     A = R.blocks.all.A
     @test all(R.kept) && R.blocks.all.rows == eachindex(rows_px) && size(A) == (length(rows_px), TW * TH)
     I_true = A * vec(design)
-    # the operators built where the rows are computed (page_footprints, fit_operator: the rows selected, weighted and transposed on
+    # the operators built where the rows are computed (page_footprints, texture_operator: the rows selected, weighted and transposed on
     # the device) are Core's operators of the host matrix, array for array; a selection keeps its order
     P = page_footprints(ctx, rows_px, ctx.camera, rows_by_photograph(rows_px); device = VgtkCore.KA.CPU())
     Fsel = findall(isodd, eachindex(rows_px)); wsel = [1.0 + 0.1 * (q % 7) for q in Fsel]; Dp = VgtkCore.difference_rows((TW, TH), 1)
     same(a, b) = size(a) == size(b) && a.rowptr == b.rowptr && a.colval == b.colval && a.nzval == b.nzval
-    for (w, Ah) in ((wsel, RC._whiten(wsel, A[Fsel, :])), (RC.Unweighted(), A[Fsel, :]))
-        opd = fit_operator(P.A, Fsel, w, Dp; device = VgtkCore.KA.CPU()); oph = VgtkCore.PenalizedOperator(Ah, Dp; device = VgtkCore.KA.CPU())
+    for (w, Ah) in ((wsel, RC.weighted_rows(wsel, A[Fsel, :])), (RC.Unweighted(), A[Fsel, :]))
+        opd = texture_operator(P.A, Fsel, w, Dp; device = VgtkCore.KA.CPU()); oph = VgtkCore.PenalizedOperator(Ah, Dp; device = VgtkCore.KA.CPU())
         @test same(opd.A, oph.A) && same(opd.At, oph.At) && same(opd.D, oph.D) && same(opd.Dt, oph.Dt)
     end
     @test all(P.kept) && host_sparse(P.A) == A && host_sparse(csr_rows(P.A, reverse(Fsel); device = VgtkCore.KA.CPU())) == A[reverse(Fsel), :]
@@ -348,20 +355,21 @@ end
     # pinhole, does worse; then the report, the textures and the figures
     roles = split_roles(5, 5); cells = select_cells(cell_coverage(samples, 3, 5, 20.0), roles; min_fit_views = 1, min_val_views = 1, min_test_views = 1, min_pixels = 20)
     @test !isempty(cells)
-    settings = Dict{String, Any}("regularization_weights" => [1e-3, 1e-1], "cgls_rtol" => 1e-8, "cgls_max_iter" => 3000, "cell_mm" => 20.0, "centre_rho" => 0.4, "edge_rho" => 0.6,
+    settings = Dict{String, Any}("regularization_weights" => [1e-3, 1e-1], "cell_mm" => 20.0, "centre_rho" => 0.4, "edge_rho" => 0.6,
                                  "pinhole_r_m" => 1e-9, "start" => 0.5)
+    stops = VgtkCore.ToleranceStops(; rtol = 1e-8, max_iter = 3000)      # the page's CGLS stops ([cgls.stops])
     out = joinpath(dir, "refine"); logs = String[]
     # each photograph's values at its sampled pixels: read once, by its type (a decoded image: its linear green), the rendered I
     photo_samples = [sample_pixels(ctx, k, ext; fraction = 1.0, seed = 11, backend = VgtkCore.KA.CPU()) for k in 1:5]
     photo_values = [r.values for r in photo_samples]; photo_weights = [r.weights for r in photo_samples]
     @test maximum(abs.(reduce(vcat, photo_values) .- I_true)) <= 1 / 65535   # each value within the 16-bit PNG's quantisation
     @test all(w -> w === RC.Unweighted(), photo_weights)                      # decoded photographs: rows as measured (RC's masked_observations)
-    run_page(ctx, samples, roles, cells, circle, out; settings, device = VgtkCore.KA.CPU(), values = photo_values, weights = photo_weights, log = s -> push!(logs, s))
+    run_page(ctx, samples, roles, cells, circle, out; settings, stops, device = VgtkCore.KA.CPU(), values = photo_values, weights = photo_weights, log = s -> push!(logs, s))
     @test occursin("as measured", String(VgtkIO.read_record(joinpath(out, "page.json"); allownan = true).weighting))
     # whitened rows: a constant 1/σ scales the rows, the values and (through penalty_scale) λ alike, so the texture is the unweighted one;
     # the record states the weighting
     outw = joinpath(dir, "refine_weighted")
-    run_page(ctx, samples, roles, cells, circle, outw; settings, device = VgtkCore.KA.CPU(), values = photo_values,
+    run_page(ctx, samples, roles, cells, circle, outw; settings, stops, device = VgtkCore.KA.CPU(), values = photo_values,
              weights = [fill(2.0, length(v)) for v in photo_values], log = _ -> nothing)
     tex(d) = reshape(Float64.(reinterpret(Float32, read(page_files(d, "learned").reg))), :)
     @test maximum(abs.(tex(outw) .- tex(out))) < 1e-5
@@ -400,7 +408,7 @@ end
     @test_throws ArgumentError crop_texels([50.0, 30.0, 20.0, 12.0], 1.0, TW, TH)
     # the rotation of the split: fold 1's page run beside fold 0's; the report of both
     out1 = joinpath(dir, "refine_fold1")
-    run_page(ctx, samples, split_roles(5, 5; fold = 1), cells, circle, out1; settings, device = VgtkCore.KA.CPU(), values = photo_values, weights = photo_weights, log = _ -> nothing)
+    run_page(ctx, samples, split_roles(5, 5; fold = 1), cells, circle, out1; settings, stops, device = VgtkCore.KA.CPU(), values = photo_values, weights = photo_weights, log = _ -> nothing)
     fo = fold_report([out, out1], joinpath(dir, "folds"); settings = rset, log = _ -> nothing)
     @test fo["folds"] == 2 && length(fo["paired_at_own_weight"]["values"]) == 2 && fo["models"]["learned"]["chosen_weight_mean_curve"] in fo["weights"]
     @test fo["models"]["learned"]["mean_val_rel_rms"] ≈ [(a + b) / 2 for (a, b) in zip(fo["models"]["learned"]["val_rel_rms_per_fold"]...)]
@@ -447,20 +455,20 @@ end
     D = VgtkCore.difference_rows((TW, TH), 1); b = A * xt .+ 0.01 .* randn(rng, size(A, 1))
     scale = VgtkCore.penalty_scale(sum(abs2, nonzeros(A)), TW * TH, VgtkCore.mean_positive_eigenvalue(D))
     cpu = VgtkCore.PenalizedOperator(A, D; device = VgtkCore.KA.CPU()); gpu = VgtkCore.PenalizedOperator(A, D; device = RadiometricCamera.rc_backend("gpu"; inline = false, fallback = false))
-    sc = page_solves(cpu, b, fill(0.5, TW * TH); scale, weights = [0.01, 1.0], rtol = 1e-9, maxit = 3000)
-    sg = page_solves(gpu, b, fill(0.5, TW * TH); scale, weights = [0.01, 1.0], rtol = 1e-9, maxit = 3000)
-    @test maximum(abs.(sc.main.x .- sg.main.x)) < 1e-6 && abs(sc.main.iterations - sg.main.iterations) <= 2
+    sc = page_solves(cpu, b, fill(0.5, TW * TH); scale, weights = [0.01, 1.0], stops = VgtkCore.ToleranceStops(; rtol = 1e-9, max_iter = 3000))
+    sg = page_solves(gpu, b, fill(0.5, TW * TH); scale, weights = [0.01, 1.0], stops = VgtkCore.ToleranceStops(; rtol = 1e-9, max_iter = 3000))
+    @test maximum(abs.(Array(sc.main.u) .- Array(sg.main.u))) < 1e-6 && abs(sc.main.stats.nsteps - sg.main.stats.nsteps) <= 2
     for k in 1:2
-        @test maximum(abs.(sc.reg[k].x .- sg.reg[k].x)) < 1e-6
+        @test maximum(abs.(Array(sc.reg[k].u) .- Array(sg.reg[k].u))) < 1e-6
     end
-    sg2 = page_solves(gpu, b, fill(0.5, TW * TH); scale, weights = [0.01, 1.0], rtol = 1e-9, maxit = 3000)
-    @test sg2.main.x == sg.main.x                                    # deterministic on the device
-    # the operators' construction on the device (the rows selected, weighted, transposed there: csr_rows, csr_transpose, fit_operator)
+    sg2 = page_solves(gpu, b, fill(0.5, TW * TH); scale, weights = [0.01, 1.0], stops = VgtkCore.ToleranceStops(; rtol = 1e-9, max_iter = 3000))
+    @test Array(sg2.main.u) == Array(sg.main.u)                                    # deterministic on the device
+    # the operators' construction on the device (the rows selected, weighted, transposed there: csr_rows, csr_transpose, texture_operator)
     # gives the arrays Core uploads from the host matrix
     dev = gpu.device; sel = findall(q -> q % 3 != 0, 1:size(A, 1)); w = [1.0 + 0.01 * (q % 11) for q in sel]
     same(a, b) = size(a) == size(b) && Array(a.rowptr) == Array(b.rowptr) && Array(a.colval) == Array(b.colval) && Array(a.nzval) == Array(b.nzval)
     @test same(csr_transpose(gpu.A; device = dev), gpu.At) && same(csr_rows(gpu.A, sel; device = dev), VgtkCore.CSRMatrix(A[sel, :]; device = dev))
-    opd = fit_operator(gpu.A, sel, w, D; device = dev); oph = VgtkCore.PenalizedOperator(RadiometricCamera._whiten(w, A[sel, :]), D; device = dev)
+    opd = texture_operator(gpu.A, sel, w, D; device = dev); oph = VgtkCore.PenalizedOperator(RadiometricCamera.weighted_rows(w, A[sel, :]), D; device = dev)
     @test same(opd.A, oph.A) && same(opd.At, oph.At) && same(opd.D, oph.D) && same(opd.Dt, oph.Dt)
     @test host_sparse(csr_rows(gpu.A, reverse(sel); device = dev)) == A[reverse(sel), :]
     @test TextureGPU.gpu_name() isa String

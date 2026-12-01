@@ -27,7 +27,7 @@
             err = try run_refine(rc, "si30_bc5_warped"; driver = "scripts/radiometric_refinement.jl", config_path = rpath); nothing catch e; e end
             @test err isa Exception && !occursin("run its stage", sprint(showerror, err))
             set = rc["cases"]["si30_bc5_warped"]["images"]
-            @test !produced(prepare_product(rc, set)) && !produced(refine_product(rc, "si30_bc5_warped"))
+            @test !produced(prepare_product(rc, set)) && !produced(refinement_product(rc, "si30_bc5_warped"))
             @test require_prepared(rc, Dict{String,Any}("kind" => "lens"), "a table without images"; driver = "d", config_path = rpath) === nothing   # reads no decode
         end
     end
@@ -35,16 +35,16 @@
     @testset "the case si30_bc5_warped: the 03.11 run's values" begin
         t = rc["cases"]["si30_bc5_warped"]
         @test t["kind"] == "lens"
-        o = RadiometricCamera.pipeline_options(t["pipeline"])
-        @test o.frontend.type === RadiometricCamera.SchoepsFrontend && o.frontend.page_mm == (1000.0, 1000.0)
-        @test o.frontend.texture_features_size == (4000, 4000)
-        @test o.camera.sensor_mm == 35.6 && o.camera.f_mm == 14.6776 && o.camera.fnumber == 22.0 && !("aperture" in o.fixed)
-        @test o.masks.samples_per_view == 8192 && o.masks.gradient_bias == 0.0 && o.masks.edge_fraction == 0.0 && o.masks.addon_samples == 0
-        @test o.rendering.N == 16 && o.rendering.n_p == 2 && o.rendering.hammersley
-        @test (o.material.alpha_ink, o.material.alpha_noink, o.material.eta_ink, o.material.eta_noink, o.material.mu) == (0.6, 0.6, 2.0, 1.3, 0.244)
-        @test o.vignetting.model === RadiometricCamera.VrtkCore.RadialVignetting && o.vignetting.node_count == 19 && o.vignetting.chart === :projective
-        @test o.warping.degree == 1 && o.edge.print_sigma_mm == 0.0277 && o.lm.max_iter == 25 && isempty(o.fixed)
-        @test o.io.checkpoint_each && o.io.channel == "G" && o.compute.jacobian_chunk == 4 && runs_on_gpu(t)
+        run, settings, alg, stops = RadiometricCamera.read_calibration(t["pipeline"]); o = (run, settings)
+        @test first(o).frontend.type === RadiometricCamera.SchoepsFrontend && first(o).frontend.page_mm == (1000.0, 1000.0)
+        @test first(o).frontend.texture_features_size == (4000, 4000)
+        @test first(o).camera.sensor_mm == 35.6 && first(o).camera.f_mm == 14.6776 && first(o).camera.fnumber == 22.0 && !("aperture" in last(o).fixed)
+        @test last(o).masks.samples_per_view == 8192 && last(o).masks.gradient_bias == 0.0 && last(o).masks.edge_fraction == 0.0 && last(o).masks.addon_samples == 0
+        @test last(o).rendering.N == 16 && last(o).rendering.n_p == 2 && last(o).rendering.hammersley
+        @test (last(o).material.alpha_ink, last(o).material.alpha_noink, last(o).material.eta_ink, last(o).material.eta_noink, last(o).material.mu) == (0.6, 0.6, 2.0, 1.3, 0.244)
+        @test last(o).vignetting.model === VrtkCore.RadialVignetting && last(o).vignetting.node_count == 19 && last(o).vignetting.chart === VrtkCore.ProjectiveChart()
+        @test last(o).warping.degree == 1 && last(o).edge.print_sigma_mm == 0.0277 && stops.max_iter == 25 && isempty(last(o).fixed)
+        @test first(o).io.checkpoint_each && first(o).io.channel == "G" && first(o).compute.jacobian_chunk == 4 && runs_on_gpu(t)
         # the inputs the case's table reads key its run, each a declared input; the photographs are the prepare run's (absolute)
         p = resolve_pipeline(rc, t; produce = false)                     # the paths alone: nothing produced (the run inputs are produced only by a run)
         @test table_inputs(rc, p) == ["central30cm_14mm_si_green_bc5_cv2_json", "fx3_sensor_characterisation", "siemens_1m_board"]   # the FX3 record: keyed by its sha256
@@ -53,7 +53,7 @@
         # the photographs are the RAW input (a photosites set: its prepare run links the RAW files): RC reads them as RAW by their files
         # and observes their green photosites by their type — no flag (owner ruling 2026-11-13); one measurement per photosite: "G"
         @test !haskey(p["io"], "photosites") && startswith(p["io"]["images"], results_root()) && endswith(p["io"]["images"], "raw_14mm_siemens_central30cm_frames")
-        @test RadiometricCamera.pipeline_options(p).io.channel == "G"         # RC's single-channel form, stated by the driver for a RAW set
+        @test first(RadiometricCamera.pipeline_options(p)).io.channel == "G"         # RC's single-channel form, stated by the driver for a RAW set
         t2 = deepcopy(t); t2["pipeline"]["io"]["channel"] = "RGB"
         @test resolve_pipeline(rc, t2; produce = false)["io"]["channel"] == "RGB"              # a stated channel is the case's (RC refuses it at the RAW photograph)
         @test all(t -> t["mode"] == "photosites" && !haskey(t, "gain") && !haskey(t, "srgb"), values(rc["prepare"]))
@@ -64,12 +64,12 @@
         @test isdisjoint(rc["views"]["fx3_14mm_siemens_central30cm_si"], ["DSC06034.png", "DSC06129.png"])
         # a view list keys the run; a provenance text does not
         c2 = deepcopy(rc); c2["views"]["fx3_14mm_siemens_central30cm_si"] = ["DSC06030.png"]
-        @test refine_product(c2, "si30_bc5_warped").key != refine_product(rc, "si30_bc5_warped").key
+        @test refinement_product(c2, "si30_bc5_warped").key != refinement_product(rc, "si30_bc5_warped").key
         c2 = deepcopy(rc); c2["inputs"]["siemens_1m_board"]["provenance"] = "edited"
-        @test refine_product(c2, "si30_bc5_warped").key == refine_product(rc, "si30_bc5_warped").key
+        @test refinement_product(c2, "si30_bc5_warped").key == refinement_product(rc, "si30_bc5_warped").key
         @test isempty(get(rc, "pending", Dict()))
         c2 = deepcopy(rc); c2["pending"] = Dict{String,Any}("x" => "y")     # a [pending] note is description: it never re-keys the run
-        @test refine_product(c2, "si30_bc5_warped").key == refine_product(rc, "si30_bc5_warped").key
+        @test refinement_product(c2, "si30_bc5_warped").key == refinement_product(rc, "si30_bc5_warped").key
         # the defocus ablation's pinhole: sitla_spline_pinhole_warped is the Tamron f/8 central spline as the plain pinhole (r₀ = f / 2N = 1 µm,
         # f = 21.1975 mm, held: "aperture" in fixed) with the focus surface held. The 14 mm f/22 control (si30_spline_pinhole_warped) left the
         # experiment (owner 2026-11-15: tab:defocus is the Tamron and the zoom lens)
@@ -77,8 +77,8 @@
         tp = rc["cases"]["sitla_spline_pinhole_warped"]["pipeline"]
         @test tp["camera"]["f_mm"] / (2 * tp["camera"]["fnumber"]) ≈ 1e-3 atol = 1e-6
         @test tp["fixed"] == ["focus", "aperture"] && !haskey(tp["camera"], "r_min")
-        kp, ka = refine_product(rc, "sitla_spline_pinhole_warped").key, refine_product(rc, "sitla_spline_warped").key
-        @test kp != ka && kp == refine_product(deepcopy(rc), "sitla_spline_pinhole_warped").key   # its own run key, deterministic
+        kp, ka = refinement_product(rc, "sitla_spline_pinhole_warped").key, refinement_product(rc, "sitla_spline_warped").key
+        @test kp != ka && kp == refinement_product(deepcopy(rc), "sitla_spline_pinhole_warped").key   # its own run key, deterministic
     end
 
     @testset "a refinement config refuses what is not its own" begin
@@ -120,9 +120,9 @@
         @test !any(f -> occursin(r"^chrome_evaluation_fx3_14mm_central30cm_", f), readdir(projectdir("configs", "experiments")))
         # the evaluation is keyed by the refinement's run and the inputs it reads
         eff = evaluate_product(tc).record
-        @test eff["upstream"]["radiometric_refinement"]["si30_bc5_warped"] == refine_product(rc, "si30_bc5_warped").key
+        @test eff["upstream"]["radiometric_refinement"]["si30_bc5_warped"] == refinement_product(rc, "si30_bc5_warped").key
         @test eff["upstream"]["index"] == index_product(tc).key
-        @test issubset(["bc5_si30", "target"], keys(eff["inputs"])) && all(c -> eff["upstream"]["radiometric_refinement"][c] == refine_product(rc, c).key,
+        @test issubset(["bc5_si30", "target"], keys(eff["inputs"])) && all(c -> eff["upstream"]["radiometric_refinement"][c] == refinement_product(rc, c).key,
                                                                          [m["case"] for m in s.models if haskey(m, "case")])
     end
 

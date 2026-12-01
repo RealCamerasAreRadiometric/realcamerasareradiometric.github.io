@@ -3,7 +3,7 @@
 # refinement of record, from its loaded start to its written calibrated camera record, replicated one job per GPU. Included after
 # src/drivers.jl and src/radiometric_refinement.jl.
 #
-# The measurement is bin/refine.jl's own (`--repeat`): its `TIMING r/N key=value …` lines (refine_calibration! and
+# The measurement is bin/refine.jl's own (`--repeat`): its `TIMING r/N key=value …` lines (the RadiometricCalibration solve and
 # save_radiometric_calibration wall seconds, LM iterations and seconds) and its `PARAMETERS key=value …` line (the LM's free
 # parameters per block), read from the replicate's refine.log — one code path, the run of record's program.
 # =============================================================================
@@ -74,11 +74,11 @@ end
     timing_product(cfg, tc, r) -> Product
 
 Replicate `r` of the timed refinement (`tc = timing_case(cfg)`): keyed by [timing], the replicate, the case's refine-only settings
-(`refine_settings`) and its start's key; output timing.json (`timing_replicate_record`).
+(`refinement_settings`) and its start's key; output timing.json (`timing_replicate_record`).
 """
 function timing_product(cfg::AbstractDict, tc, r::Integer)
     rec = Dict{String, Any}("experiment" => cfg["experiment"], "timing" => cfg["timing"], "replicate" => Int(r),
-                            "refine" => Dict(tc.case => refine_settings(tc.rc["cases"][tc.case])),
+                            "refine" => Dict(tc.case => refinement_settings(tc.rc["cases"][tc.case])),
                             "upstream" => Dict{String, Any}("start" => start_product(tc.rc, tc.case).key))
     return driver_product("time", rec; output = TIMING_REPLICATE_FILE)
 end
@@ -138,11 +138,11 @@ A replicate's record (`timing_replicate_record`'s fields) read back through Visu
 function load_timing_replicate(path::AbstractString)
     r = VgtkIO.read_record(path)
     r["schema"] == EXPERIMENT_RECORD_SCHEMAS.timing || throw(ArgumentError("$path: schema $(r["schema"]), not $(EXPERIMENT_RECORD_SCHEMAS.timing)"))
-    solve(d) = (; refine_s = Float64(d["refine_s"]), save_s = Float64(d["save_s"]), wall_s = Float64(d["wall_s"]), iterations = Int(d["iterations"]),
+    timing_entry(d) = (; refine_s = Float64(d["refine_s"]), save_s = Float64(d["save_s"]), wall_s = Float64(d["wall_s"]), iterations = Int(d["iterations"]),
                 lm_seconds = Float64(d["lm_seconds"]), refine_compile_s = Float64(d["refine_compile_s"]), save_compile_s = Float64(d["save_compile_s"]),
                 refine_gc_s = Float64(d["refine_gc_s"]))
     P = r["parameters"]; q = r["problem"]
-    return (; schema = String(r["schema"]), replicate = Int(r["replicate"]), warmup = [solve(w) for w in r["warmup"]], timed = solve(r["timed"]),
+    return (; schema = String(r["schema"]), replicate = Int(r["replicate"]), warmup = [timing_entry(w) for w in r["warmup"]], timed = timing_entry(r["timed"]),
             parameters = NamedTuple(Symbol(k) => Int(P[String(k)]) for k in (:camera, :lens, :focus, :aperture, :vignetting, :poses, :target,
                                                                               :lighting, :total, :grid_nodes_present, :lens_solver_coordinates)),
             problem = (; views = Int(q["views"]), image_size = Int.(q["image_size"]), samples_per_view = Int(q["samples_per_view"]),

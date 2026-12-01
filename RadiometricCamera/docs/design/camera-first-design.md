@@ -38,7 +38,7 @@ Contents: 1 architecture map · 2 building a camera · 3 findings · 4 the textu
 | `EnvironmentLight` | spherical harmonics on a sphere | Core | yes | `T` |
 | `Scene` | board + image size + surface | RC | adapted | `T` |
 | `RenderSettings` | sensor rule, aperture rule, radiance sampler | RC | yes | `T` |
-| `CalibrationState` | mutable: scene, settings, ONE camera, the poses, material, light, masks, measured vectors ϕ, weights, backend, device cache, run record | RC | no | Float64 |
+| `CalibrationData` + `CalibrationParameters` (was one state) | mutable: scene, settings, ONE camera, the poses, material, light, masks, measured vectors ϕ, weights, backend, device cache, run record | RC | no | Float64 |
 | `RadianceJac{T}` | a ray's record `[L | ∂L/∂ℓ | 𝐱 | 𝐧]` (33 numbers) | RC | yes | kernel float |
 | `PixelParts` | a pixel's light responses per sensor sample (the linear blocks' rows) | RC | yes | kernel float |
 
@@ -69,17 +69,17 @@ One linearization of a block (a view; in the grid route a view's batch, then its
 | rows `_jacobian_row!` | F64 | assembles the block's J (columns × rows) and r on the device: scatter, focus chain, patch fan-out, parts through the gauge basis, heights through their basis, whitening | all of the above |
 | products | F64 | `J r`, `J Jᵀ` on the backend; `ncol` and `ncol²` values to the host; the column map T (charts, ties, held nodes) applied there | J, r |
 
-- **Per-view route** (`run_lm!`, `build_problem`): one `PerViewResidual` per photograph, 7 variable blocks. The views
+- **Per-view route** (`_lm_views!`, `_build_problem`): one `PerViewResidual` per photograph, 7 variable blocks. The views
   of an iteration run ahead of NLLSsolver's requests on pooled device workers (`_windowed`; width from the kernel's
   occupancy and the free memory).
-- **Per-tile route** (`run_lm_grid!`, `build_problem_grid`): the lens is a spline grid, its parameters 5 × 5 patches of
+- **Per-tile route** (`_lm_tiles!`, `_build_problem_grid`): the lens is a spline grid, its parameters 5 × 5 patches of
   nodes; one `PerTileResidual` per image tile (10 blocks: pose, 4 patches, focus, r, material, V, light). A view's
   kernels run once for the whole view (`_view_batch!`, memoized by the variables' identity); each tile then runs the row
   kernel on its pixels and its own products.
-- **LM**: Core's `lmsolve_chart!` on NLLSsolver (Levenberg λ·I). NLLSsolver linearizes at the first trial of each
+- **LM**: Core's `LevenbergMarquardt` on NLLSsolver (Levenberg λ·I), the problem a `CalibrationBundle` (the block contract). NLLSsolver linearizes at the first trial of each
   iteration (cost, gradient and Hessian in one call), so an accepted iteration is ONE linearization per block and
   nothing else; a rejected trial is a flux kernel.
-- **Closed form** (`solve_linear_blocks!`): `all_parts` renders every pixel's parts once (Float64 on every backend);
+- **Closed form** (`RadiometryBlocks`: `RadiometryBlockDescent`, `JointRadiometry`): `all_parts` renders every pixel's parts once (Float64 on every backend);
   Θ_l and Θ_v by pivoted QR of design rows assembled on the device and downloaded; μ and the joint solve by a
   reduction kernel that leaves only the `N × N` system on the host (`radiometry_normal_equations`).
 
@@ -198,9 +198,9 @@ Ranked by measured gain. "Done" items are commits on the branch; the rest are re
 | 2 | The window lens and tangent bases of a tile are uploaded per tile per linearization (two small host→device copies, each a synchronisation) | code reading; part of the 1.07 ms | hand them over as isbits static arrays in the row kernel's arguments (a 10 × 10 window: 300 numbers) | ~0.2–0.3 ms per tile | low | none |
 | 3 | The heights kernel repeats the root and carries 25 partials through Core's implicit step | B200 warped view: 19 ms of 76; CPU: 570 of 2240 ms | with a Core entry point for "implicit partials at a known hit" (3.3 b), read the hit from the record | heights kernel 3–5× | low once Core has the entry point | none |
 | 4 | The material's 8 slots are linear in the recorded radiance partials: ∂Φ/∂α_ink = Σ w V G_α · ∂α/∂α_ink, likewise η | derivation; chunks 5 F32 launches of 4 slots | emit the 12 material sums from the record kernel (the same accumulation as the flux, a wider "L"); and ONE t̂ slot instead of one per sensor sample | device chunks 7 → 4 launches; small after A–B (chunks are now ~10 % of a view) | low-medium | none |
-| 5 | Closed form on a device downloads the design matrices for QR (398 MB of host allocation per `solve_linear_blocks!` at 228 k px) | benchmark `linear_blocks` bytes | solve Θ_l, Θ_v from the reduction kernel's normal equations with a rank-revealing factorization of the `N × N` system (the joint solve already does) | host memory; time small | medium: the QR's handling of unsupported V nodes must be reproduced; goldens of the closed form would move | none |
+| 5 | Closed form on a device downloads the design matrices for QR (398 MB of host allocation per closed-form solve at 228 k px) | benchmark `linear_blocks` bytes | solve Θ_l, Θ_v from the reduction kernel's normal equations with a rank-revealing factorization of the `N × N` system (the joint solve already does) | host memory; time small | medium: the QR's handling of unsupported V nodes must be reproduced; goldens of the closed form would move | none |
 | 6 | Host allocation per linearization: the record buffer is allocated and zeroed per view per call (CPU: 2.3 GB per full view) | benchmark `view_jacobian` bytes | reuse per-task buffers as the Jacobian's already do (`_jacobian_buffers`) | GC pressure; a few % | low | none |
-| 7 | `CalibrationState.backend::Any`, `device_cache::Any` (a NamedTuple grown by `merge`), `start::Any` | `cost(state)` infers `Tuple{Any, Any}`, `all_parts(state)` an abstract `RadiometryParts` | a type parameter for the backend; a small mutable `DeviceCache` struct with typed optional fields | none measurable (function barriers hold); clarity, fewer locks around `merge` | low | none (internal fields) |
+| 7 | `CalibrationData.backend::Any`, `device_cache::Any` (a NamedTuple grown by `merge`), `start::Any` | `cost(state)` infers `Tuple{Any, Any}`, `all_parts!(state)` an abstract `RadiometryParts` | a type parameter for the backend; a small mutable `DeviceCache` struct with typed optional fields | none measurable (function barriers hold); clarity, fewer locks around `merge` | low | none (internal fields) |
 | 8 | `Φ_pixel` allocates 4.4 kB per call on the cluster's Julia 1.13.3 (0 B on 1.13.4 locally) | benchmark `pixel` bytes | investigate when 1.13.4 is on the cluster; likely an escape-analysis difference in `View(pose, camera)` | host-only path | — | none |
 | 9 | `src/experiments/` (focus-ab) lives inside the package's hot path: `t̂(camera, 𝐩)` branches on `focus.kind` per sensor sample | code | when the experiment is decided, make the chart a type parameter of `Focus` (dispatch, no branch) or remove kinds 1–2 | small; simplicity | done: kinds 1–2 and `src/experiments/` removed (section 6, decision 5) | internal |
 | 10 | `closed_form.jl` holds `pixel_parts`/`_linear_rows` (image formation) beside the solves | layout | move the parts to `image_formation/parts.jl` | none; layout | trivial | none |
@@ -226,7 +226,7 @@ e. **A device constructor and transpose for `CSRMatrix`** (`CSRMatrix` from devi
    section 4's `csr_rows`/`csr_transpose` are generic and belong beside `CSRMatrix`.
 f. **`NoVignetting`** (section 2.3).
 g. **CUBLAS wide gemv**: Core's device LM helpers that form `Jᵀr` by `*` on a CUDA matrix have the same 100× penalty
-   (finding D); worth a grep in Estimation's `refine_camera` path. (Round 3: Core 0.12's `_matvec!` and its CUDA method;
+   (finding D); worth a grep in Estimation's camera-regression refine path. (Round 3: Core 0.12's `_matvec!` and its CUDA method;
    RC's `_rows_times` and its extension method removed.)
 
 ---
@@ -253,7 +253,7 @@ records that a 7 M-row page ran out of host memory in this path.
 ```text
 page_footprints   footprint kernel per photograph: each pixel's texels left ASCENDING in its slots (insertion sort in
                   the kernel) → row-parallel gather → Core CSRMatrix of every sampled row, on the device
-fit_operator      csr_rows (the fit rows: one gather) → weights in a row kernel (RC's _whiten) →
+fit_operator      csr_rows (the fit rows: one gather) → weights in a row kernel (RC's weighted_rows) →
                   csr_transpose (keys (column − 1)·nz + entry, one device sort, a binary search per column)
                   → PenalizedOperator(A, Aᵀ, D, Dᵀ)
 page_solves       unchanged: Core's cgls per penalty weight
@@ -456,7 +456,7 @@ the same job as the branch where a table says so. The records of the measurement
 
 | # (section 6) | Outcome |
 |---|---|
-| 2 (re-centred Float32 geometry) | **not started; needs VisualRadiometryToolkitCore.** The board point, the chart position `chart(board, 𝐱)` and the texture and edge-map lookups are VisualRadiometryToolkitCore's (`TexturedTarget`, `chart`, `printed_albedo`, the edge map); a re-centred evaluation needs their forms at a local origin (an anchor's chart position in Float64 and the Float32 offset's image under the chart's linear part; a texel base index plus a Float32 fraction). Writing those in RC would copy the board's chart. Proposed upstream: `chart_offset(board, 𝐱₀, δ)` and the albedo / edge lookups at `(𝐛₀, δ𝐛)`, then RC's kernels take `𝐱 = 𝐱₀ + δ` with `𝐱₀` each pixel's chief-ray hit in Float64. The gate (`experiments/test/pipeline/jacobian_parity.jl`, 0.4 % stacked and per tile; 0.44 % in a tile with Float64 rays and the Float32 estimator, 2026-11-11) is therefore not re-measured. |
+| 2 (re-centred Float32 geometry) | **not started; needs VisualRadiometryToolkitCore.** The board point, the chart position `chart(board, 𝐱)` and the texture and edge-map lookups are VisualRadiometryToolkitCore's (`TexturedTarget`, `chart`, `printed_albedo`, the edge map); a re-centred evaluation needs their forms at a local origin (an anchor's chart position in Float64 and the Float32 offset's image under the chart's linear part; a texel base index plus a Float32 fraction). Writing those in RC would copy the board's chart. Proposed upstream: `chart_offset(board, 𝐱₀, δ)` and the albedo / edge lookups at `(𝐛₀, δ𝐛)`, then RC's kernels take `𝐱 = 𝐱₀ + δ` with `𝐱₀` each pixel's chief-ray hit in Float64. The gate (`RadiometricCamera/bin/jacobian_parity.jl`, 0.4 % stacked and per tile; 0.44 % in a tile with Float64 rays and the Float32 estimator, 2026-11-11) is therefore not re-measured. |
 | 3 (Core 3.3) | Core 0.12 carries b (`intersection_at`), d (`_launch_rows_on!` with `OnBackend(be; workgroupsize)`) and g (`_matvec!`, its CUDA one-column gemm). RC adopts d and g (`_launch_pixel_rows!` and the extension's `_rows_times` removed); b measured and not adopted (7.2: slower on the device). |
 | 4 (texture solve) | `page_solves` hands Core's `cgls` the Jacobi diagonal `diag(AᵀA) + λ diag(DᵀD)` for λ > 0 only (`column_sumsq`); the unregularised solve is ill-posed and stays unpreconditioned. 7.3. |
 | 5 (focus-ab) | done before this round (the sensor-grid thin plate spline; kinds C/D and B removed). The A/B's table is 7.5. |

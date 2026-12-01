@@ -13,8 +13,8 @@
 #             and moved onto the raw grid through the decode's frame map (the identity for raw_green; Core's `reframed_calibration` for the
 #             camera, the map itself for the detections): `camera.json` (RadiometricCamera's `save_grid`) and `detections.json`
 #             (IO's vgio/target_points2d), the files RadiometricCamera's `schoeps_run_file` reads before the tool's own
-#   init      the index cameras: Estimation's `find_absolute_pose` per view, then `refine_camera_and_poses` (src/parametric_starts.jl
-#             `fit_start`, the one fit of a parametric start) on the imported detections; RadiometricCamera's `save_lens`
+#   init      the index cameras: Estimation's `Ransac` on `AbsolutePoseProblem` per view, then `LevenbergMarquardt` on `CameraPosesProblem` (src/parametric_starts.jl
+#             `_fit_start`, the one fit of a parametric start) on the imported detections; RadiometricCamera's `save_lens`
 #
 # Every run is a RESULT, keyed under results_root() (src/frontends_runs.jl: <results>/frontends/<stage>/<key>, by its table, its
 # inputs and the keys of the runs it reads; never by the thread count: no step sums over threads); a config that reads one names it
@@ -31,7 +31,7 @@ const FRONTENDS_TABLES = ("experiment", "inputs", "image_regions", "cases", "sch
 image, owner 2026-11-16; no default), the sensor characterisation each frame is read under (an input of stage prepare, the chrome
 detect's), the decode's gain (a number, or \"auto\": the tool images' exposure) and the set's lens coverage (`lens_coverage`:
 \"sensor\" or \"image_region:<name>\", src/image_region.jl), which bounds the set's cameras (the Schöps import's and the fits')."""
-const FRONTEND_CASE_KEYS = ("raw", "image", "sensor_characterisation", "gain", "lens_coverage")
+const FRONTEND_CASE_KEYS = ("raw", "image", "sensor_characterization", "gain", "lens_coverage")
 """The keys of a `[schoeps.<run>]`: the decoded set (`images`, a case), the pattern and board inputs (stage detect), the container
 image (an input of stage detect, pinned by its sha256), the tool's arguments."""
 const FRONTEND_SCHOEPS_KEYS = ("images", "pattern", "board", "image", "args")
@@ -70,7 +70,7 @@ function load_frontends_config(path::AbstractString)
         input_of(t["raw"], "prepare", "$path [cases.$s] raw")
         RadiometricCamera.check_geometry_image(t, "$path [cases.$s]") == "raw_green" ||
             throw(ArgumentError("$path [cases.$s] image: the front ends decode RAW photographs, image = \"raw_green\" (\"luma\" is a decoded image's)"))
-        input_of(t["sensor_characterisation"], "prepare", "$path [cases.$s] sensor_characterisation")
+        input_of(t["sensor_characterization"], "prepare", "$path [cases.$s] sensor_characterization")
         t["gain"] == "auto" || t["gain"] isa Real && t["gain"] > 0 ||
             throw(ArgumentError("$path [cases.$s] gain: a positive number, or \"auto\" (decode_raw: the set's 99.99th percentile → 0.9)"))
         check_lens_coverage(c, t["lens_coverage"], "$path [cases.$s]")
@@ -94,7 +94,7 @@ function load_frontends_config(path::AbstractString)
         t["min_features"] isa Integer && t["min_features"] >= 3 || throw(ArgumentError("$where min_features: an integer ≥ 3 (P3P)"))
         t["max_iter"] isa Integer && t["max_iter"] >= 1 || throw(ArgumentError("$where max_iter: an integer ≥ 1"))
         t["scoring"] isa AbstractDict || throw(ArgumentError("$where scoring: a scorer table ({ type = \"msac\", threshold = … })"))
-        VgtkEstimation.scoring_from_toml(t["scoring"]; problem = VgtkEstimation.AbsolutePoseProblem, section = "$where scoring")
+        VgtkEstimation.scoring_from_toml(VgtkEstimation.AbsolutePoseProblem, t["scoring"]; section = "$where scoring")
     end
     check_tables(c, path, "compare", FRONTEND_COMPARE_KEYS; required = FRONTEND_COMPARE_KEYS)
     for (n, t) in get(c, "compare", Dict{String, Any}())
@@ -158,7 +158,7 @@ function run_frontend_decode(cfg::AbstractDict, set::AbstractString; driver::Abs
         src = selected_raw_dir(cfg, t["raw"], dir)
         t0 = time()
         linear = decode_raw(src, dir, set; gain = t["gain"] == "auto" ? "auto" : Float64(t["gain"]), mode = t["image"], srgb = false,
-                            characterisation = config_input(cfg, t["sensor_characterisation"]))
+                            characterization = config_input(cfg, t["sensor_characterization"]))
         t1 = time()
         n = write_tool_images(linear, joinpath(dir, "$(set)_tool"))
         @printf("decode %s: %d photographs, load_raw %.1f s, tool images %.1f s (%d threads)\n", set, n, t1 - t0, time() - t1, Threads.nthreads())
@@ -286,8 +286,8 @@ frontend_upstream_schoeps(cfg::AbstractDict, name::AbstractString, what::Abstrac
 """
     run_frontend_fit(cfg, name; driver, config_path) -> dir
 
-Stage init of `[fits.<name>]`: `fit_start` (src/parametric_starts.jl: Estimation's `find_absolute_pose` per view, then
-`refine_camera_and_poses`) of the family `model` on the imported detections of its Schöps run (`schoeps_views` of the run: the
+Stage init of `[fits.<name>]`: `_fit_start` (src/parametric_starts.jl: Estimation's `Ransac` on `AbsolutePoseProblem` per view, then
+Core's `LevenbergMarquardt` on `CameraPosesProblem`) of the family `model` on the imported detections of its Schöps run (`schoeps_views` of the run: the
 views with ≥ `min_features`), the board's design points (`board_points`), the camera of the raw grid's size; `camera.json`
 (RadiometricCamera's `save_lens`, `write_start`) and the fit's report `fit.toml`.
 """
@@ -304,17 +304,17 @@ function run_frontend_fit(cfg::AbstractDict, name::AbstractString; driver::Abstr
         W, H = VgtkCore.extent(sc)
         views = schoeps_views(sch, board_points(board); min_features = Int(t["min_features"]))
         t0 = time()
-        r = fit_start(t["model"], views, W, H, t["f_mm"], t["sensor_mm"]; scoring = t["scoring"], max_iter = Int(t["max_iter"]), rng)
-        params = start_parameters(r.camera)
+        r = _fit_start(t["model"], views, W, H, t["f_mm"], t["sensor_mm"]; scoring = t["scoring"], max_iter = Int(t["max_iter"]), rng)
+        fit = r.fit; params = start_parameters(fit.u.camera)
         @printf("fit %s: %s on %d views (%d correspondences, %d not projected), %s (%s) after %d iterations, rms %.4f px [%.1f s]\n", name, t["model"],
-                length(r.names), r.n_correspondences, r.n_dropped, r.retcode, r.stop_rule, r.iterations, r.rms, time() - t0)
-        write_start(joinpath(dir, "camera.json"), r.camera, W, H; lens_coverage = VgtkCore.lens_coverage(sc),   # the set's, as its import holds it
+                length(r.names), r.n_correspondences, r.n_dropped, fit.retcode, fit.stop_rule, fit.stats.nsteps, fit.rms, time() - t0)
+        write_start(joinpath(dir, "camera.json"), fit.u.camera, W, H; lens_coverage = VgtkCore.lens_coverage(sc),   # the set's, as its import holds it
                     provenance = (; model = name, source = "scripts/frontends.jl (configs/experiments/frontends.toml [fits.$name])",
-                                  method = "VisualGeometryToolkitEstimation find_absolute_pose per view, then refine_camera_and_poses",
-                                  detections = sch, views = length(r.names), correspondences = r.n_correspondences, rms_px = r.rms,
-                                  retcode = string(r.retcode), stop_rule = string(r.stop_rule)))
-        report = Dict{String, Any}("fit" => name, "model" => t["model"], "retcode" => string(r.retcode), "stop_rule" => string(r.stop_rule),
-                                   "iterations" => r.iterations, "rms_px" => r.rms, "views" => length(r.names), "correspondences" => r.n_correspondences,
+                                  method = "VisualGeometryToolkitEstimation Ransac on AbsolutePoseProblem per view, then LevenbergMarquardt on CameraPosesProblem",
+                                  detections = sch, views = length(r.names), correspondences = r.n_correspondences, rms_px = fit.rms,
+                                  retcode = string(fit.retcode), stop_rule = string(fit.stop_rule)))
+        report = Dict{String, Any}("fit" => name, "model" => t["model"], "retcode" => string(fit.retcode), "stop_rule" => string(fit.stop_rule),
+                                   "iterations" => fit.stats.nsteps, "rms_px" => fit.rms,   # (the report's key of record: the fit's `stats.nsteps`) "views" => length(r.names), "correspondences" => r.n_correspondences,
                                    "not_projected" => r.n_dropped, "start_xi_alpha" => collect(r.start), "parameters" => params,
                                    "seconds" => time() - t0, "view_rms_px" => Dict(n => v for (n, v) in zip(r.names, r.view_rms)))
         open(io -> TOML.print(io, report), joinpath(dir, "fit.toml"), "w")

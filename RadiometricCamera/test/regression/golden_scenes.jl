@@ -9,10 +9,10 @@
 # board with the printed-edge block); the closed-form joint radiometry; three LM iterations with explicit
 # stopping tests (so the defaults' change does not enter).
 using RadiometricCamera, StaticArrays, LinearAlgebra
-using RadiometricCamera: all_parts, aperture_radius, TargetState, build_problem, build_problem_grid, compute_mask, cost, focus,
+using RadiometricCamera: all_parts!, aperture_radius, TargetState, _build_problem, _build_problem_grid, compute_mask, cost, focus,
                          Focus, FocusSpline, height_basis, HEIGHT_NFREE, geometric, material, Material, PerViewResidual,
-                         TexturedTarget, render_all, RenderSettings, residuals, run_lm!, solve_radiometry_gn!, sphere_radius, t̂,
-                         View, with_sdf, with_μ, Φ_pixel, 𝔟
+                         TexturedTarget, render_all, RenderSettings, residuals, _lm_views!, _lm_radiometry!, sphere_radius, inverse_focus_distance,
+                         View, with_sdf, with_diffuse_weight, Φ_pixel
 const RCg = RadiometricCamera
 import VisualGeometryToolkitCore as VgtkCore
 using VisualRadiometryToolkitCore: TensorProductVignetting, with_control_points, control_points, EnvironmentLight, SphericalHarmonicMap,
@@ -26,12 +26,12 @@ else
 end
 
 const GOLD_TEX = RCg.VgtkFeatures.load_linear_image(joinpath(@__DIR__, "..", "fixtures", "blobboards_256", "blob_pattern_061_ce03e.png"))
-gold_h() = SVector{RCg.HEIGHT_NC}(VgtkCore.Synthetic.saddle_height.(RCg.HEIGHT_NODES))
+gold_h() = SVector{RCg.HEIGHT_NC}([VgtkCore.Synthetic.saddle_height(𝐛) for 𝐛 in RCg.HEIGHT_NODES])
 gold_mat() = Material(; roughness_ink = 0.12, roughness_paper = 0.35, refractive_index_ink = 1.65, refractive_index_paper = 1.33, diffuse_weight = 0.6)
 
 """Board, scene (with the warping h and the edge parameters as the stack wants them) and the material."""
 function gold_board(W, H; h = nothing, edge = nothing, sdf = nothing)
-    board = TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], sdf === nothing ? GOLD_TEX : ones(16, 16, 3); facing = [0.0, 0.0, 1.5])
+    board = RadiometricCamera.with_facing(TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], sdf === nothing ? GOLD_TEX : ones(16, 16, 3)), [0.0, 0.0, 1.5])
     sdf === nothing || (board = with_sdf(board, sdf...))
     m = gold_mat()
     if OLD_STACK
@@ -46,7 +46,7 @@ const GOLD_W = 32                                       # the scenes' image: GOL
 gold_focus() = Focus(FocusSpline(VgtkCore.grid_nodes(3, VgtkCore.Rect(0, 0, GOLD_W, GOLD_W))), [1 / (1.5 + 0.1 * sin(3i)) for i in 1:9])
 gold_vig() = (v = TensorProductVignetting((4, 4), VgtkCore.Rect(0, 0, GOLD_W, GOLD_W); degree = 2); gr = range(-0.5, 0.5, length = 4); with_control_points(v, [1.0 - 0.3 * (gr[i]^2 + gr[j]^2) for i in 1:4, j in 1:4]))
 function gold_light(board)
-    b = 𝔟(board); a = zeros(3, 9); a[:, 1] .= (2.0, 1.9, 1.8); a[:, 3] .= (0.4, 0.3, 0.2); a[:, 4] .= (0.1, 0.15, 0.2)
+    b = VgtkCore.centroid(board); a = zeros(3, 9); a[:, 1] .= (2.0, 1.9, 1.8); a[:, 3] .= (0.4, 0.3, 0.2); a[:, 4] .= (0.1, 0.15, 0.2)
     return EnvironmentLight(SphericalHarmonicMap(a, 2), b, sphere_radius(b, [p.t for p in gold_poses()]))
 end
 const GOLD_ST = RenderSettings(; n_𝐩 = 2, n_ρ = 2, n_φ = 6, N = 4, seed = 42)   # Φ over πr² (re-recorded 2026-11-11: the un-normalized integral is retired)
@@ -74,13 +74,13 @@ function gold_state(board, m, lens)
     if OLD_STACK
         views = [View(p, lens, gold_focus(), 0.0386) for p in poses]
         masks = [compute_mask(v, board, GOLD_ST; δ = 0.03, backend = dev) for v in views]
-        tg = render_all(CalibrationState(board, GOLD_ST, copy(views), gold_vig(), m, light, zero_targets; masks))
-        return CalibrationState(board, GOLD_ST, copy(views), vig_start, with_μ(m, 0.55), light_start, tg; masks)
+        tg = let p = calibration_problem(board, GOLD_ST, copy(views), gold_vig(), m, light, zero_targets; masks); render_all(p.f, p.u0) end
+        return calibration_problem(board, GOLD_ST, copy(views), vig_start, with_diffuse_weight(m, 0.55), light_start, tg; masks)
     end
     camera = gold_camera(lens)
     masks = [compute_mask(camera, p, board, GOLD_ST; δ = 0.03, backend = dev) for p in poses]
-    tg = render_all(CalibrationState(board, GOLD_ST, camera, poses, m, light, zero_targets; masks))
-    return CalibrationState(board, GOLD_ST, RCg.with_vignetting(camera, vig_start), poses, with_μ(m, 0.55), light_start, tg; masks)
+    tg = let p = calibration_problem(board, GOLD_ST, camera, poses, m, light, zero_targets; masks); render_all(p.f, p.u0) end
+    return calibration_problem(board, GOLD_ST, RCg.with_vignetting(camera, vig_start), poses, with_diffuse_weight(m, 0.55), light_start, tg; masks)
 end
 """
 The height columns of a tile Jacobian in a form that does not depend on the warping's basis. The columns are `J_h = HS · B`
@@ -93,7 +93,7 @@ compares their Gram matrix with the one the recorded summary gives, since `(HS B
 complement `B₀`.
 """
 function height_projection(J, t, vars, s)
-    lay = RCg._tile_layout(RCg.static(1023), length(VgtkCore.model(vars[6]).nodes), length(s.settings.sensor), 25, VgtkCore.tangent_size(vars[9]),
+    lay = RCg._tile_layout(RCg.static(1023), length(VgtkCore.model(vars[6]).nodes), length(s.f.settings.sensor), 25, VgtkCore.tangent_size(vars[9]),
                            Int(RCg.n_control_points(VgtkCore.model(vars[9]))), Int(sh_count(max_degree(vars[10].light))),
                            RCg.n_height(vars[8]); t.free)
     hc = collect(lay.height_cols)
@@ -110,8 +110,8 @@ function gold_outputs()
     out = Dict{String, Any}()
     W = H = GOLD_W
     kb = cam(RCg.VgtkCore.KannalaBrandt(-0.03, 0.004, 0.0, 0.0), 41.216, (16.32, 15.36), W, H)
-    # the recorded scene's grid lens: Core's quasi-interpolation of the double sphere at the 10 × 10 nodes, as grid_model built it
-    # when the goldens were recorded (grid_model fits by Estimation's pspline_grid since 2026-11-04 — a different start, not what
+    # the recorded scene's grid lens: Core's quasi-interpolation of the double sphere at the 10 × 10 nodes, as the grid start built it
+    # when the goldens were recorded (the grid start fits by Estimation's P-spline fit (PSpline) since 2026-11-04 — a different start, not what
     # these goldens of the flux and Jacobian pin)
     ds = cam(RCg.VgtkCore.Lens(RCg.VgtkCore.DoubleSphere(0.25, 0.4)), 41.216, (16.32, 15.36), W, H)
     # (Core 0.9: the SplineLens camera of that function, re-gauged to the double sphere's K — a pixel's lattice coordinate, so its
@@ -131,19 +131,19 @@ function gold_outputs()
     # 2. per-view problem (KB on the warped board): residual + Jacobian, closed-form joint radiometry, 3 LM iterations
     board, m = gold_board(W, H; h = gold_h())
     s = gold_state(board, m, kb)
-    prob, _ = build_problem(s)
-    r = get(prob.problem.costs, PerViewResidual{9})[1]
+    prob, _ = _build_problem(s.f, s.u0)
+    r = filter(c -> c isa PerViewResidual{9}, prob.blocks)[1]
     res, J = RCg.NLLSsolver.computeresjac(RCg.static(127), r, RCg.NLLSsolver.getvars(r, prob.variables)...)
     out["perview_residual"] = res; out["perview_jacobian"] = jac_summary(J)
-    s2 = deepcopy(s); parts = all_parts(s2); solve_radiometry_gn!(s2, parts; max_iter = 20); c = RCg.parts_cost(s2, parts)
-    out["radiometry_gn"] = (; cost = c, P = vec(Matrix(control_points(s2.camera.vignetting))), a = vec(Matrix(coefficients(s2.light))), μ = s2.mat.diffuse_weight)
+    s2 = deepcopy(s); parts = all_parts!(s2.f, s2.u0); _lm_radiometry!(s2.f, s2.u0, parts; optimizer = VgtkCore.LevenbergMarquardt(; damping = VgtkCore.LevenbergDamping()), stops = VgtkCore.LmStops(; max_iter = 20)); c = RCg.parts_cost(s2.f, s2.u0, parts)
+    out["radiometry_gn"] = (; cost = c, P = vec(Matrix(control_points(s2.u0.camera.vignetting))), a = vec(Matrix(coefficients(s2.u0.light))), μ = s2.u0.mat.diffuse_weight)
     # cost0: the start cost of the three iterations (golden_tests.jl bounds the final cost's rounding by eps·cost0)
-    s3 = deepcopy(s); cost0 = cost(s3)[1]; run_lm!(s3; maxiters = 3, reldcost = 1e-12, xtol = 1e-14)
-    out["lm3"] = (; cost = cost(s3)[1], cost0, Θ_d = collect(RCg.VgtkCore.parameter_vector(VgtkCore.model(geometric(s3)))), t̂ = collect(focus(s3).t̂_i), r = aperture_radius(s3),
-                  poses = [vcat(vec(p.R), collect(p.t)) for p in s3.poses], mat = collect(RCg.Θ_m_nonlinear(s3.mat)), μ = s3.mat.diffuse_weight)
+    s3 = deepcopy(s); cost0 = cost(s3.f, s3.u0)[1]; _lm_views!(s3.f, s3.u0; stops = RCg._calibration_stops(; max_iter = 3, ftol = 1e-12, xtol = 1e-14), damping = VgtkCore.LevenbergDamping())
+    out["lm3"] = (; cost = cost(s3.f, s3.u0)[1], cost0, Θ_d = collect(RCg.VgtkCore.parameter_vector(VgtkCore.model(geometric(s3.u0)))), t̂ = collect(focus(s3.u0).t̂_i), r = aperture_radius(s3.u0),
+                  poses = [vcat(vec(p.R), collect(p.t)) for p in s3.u0.poses], mat = collect(RCg.nonlinear_parameters(s3.u0.mat)), μ = s3.u0.mat.diffuse_weight)
     # 3. per-tile problem (grid model, warping free): the largest tile
     s = gold_state(gold_board(W, H; h = 0.5 .* gold_h())..., glens)
-    prob, _ = build_problem_grid(s; patch = (5, 5), height_degree = 1)
+    prob, _ = _build_problem_grid(s.f, s.u0; patch = (5, 5), height_degree = 1)
     t = largest_tile(prob)
     vars = RCg.NLLSsolver.getvars(t, prob.variables)
     res, J = RCg.NLLSsolver.computeresjac(RCg.static(1023), t, vars...)
@@ -165,7 +165,7 @@ function gold_outputs()
     # the print's edge (δ, σ_print) on the surface (σ_print 3 mm, about one pixel on the board: before 2026-11-14 the edge's width was the
     # camera's in-focus blur, σ_cam 0.9 px, with σ_print 0.3 mm)
     s = gold_state(gold_board(W, H; edge = SVector(0.3, 3.0), sdf)..., glens)
-    prob, _ = build_problem_grid(s; patch = (5, 5))
+    prob, _ = _build_problem_grid(s.f, s.u0; patch = (5, 5))
     t = largest_tile(prob)
     res, J = RCg.NLLSsolver.computeresjac(RCg.static(1023), t, RCg.NLLSsolver.getvars(t, prob.variables)...)
     out["tile_edge_residual"] = res; out["tile_edge_jacobian"] = jac_summary(J)

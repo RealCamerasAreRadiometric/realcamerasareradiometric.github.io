@@ -1,9 +1,13 @@
-# The defaults of a radiometric calibration (RadiometricCamera.PipelineOptions): every key with its default, one comment each — THE
+# The defaults of a radiometric calibration (RadiometricCamera.RunOptions and CalibrationSettings): every key with its default, one comment each — THE
 # one statement of them: every option's keyword default reads this file, baked at precompile (src/options/tables.jl: Core's
 # config_toml mechanism; an edit recompiles the package). A config (`pipeline_options(path)`, bin/refine.jl --config=<file>
 # [--set table.key=value ...]) states only what differs; an unknown table or key is refused.
 # A switch is the string "on" | "off" (RC 0.11.4, owner 2026-11-15): TOML true/false is refused, naming the new spelling.
 
+config_version = 4   # the configuration's version (RadiometricCamera's RC_CONFIG_VERSIONS): 1 (RC ≤ 0.3) named the optimizer's table [lm],
+                     #   read as [optimizer]; 2 picked the closed-form blocks' algorithm by the switch [sweep] joint, read as
+                     #   [sweep] radiometry; 3 held the optimizer's stops and its log in [optimizer], read as
+                     #   [levenberg_marquardt.stops] and [io] optimizer_log; a config without the key is version 1
 fixed = []           # the blocks held at their start: poses, camera (the geometric camera's parameters), focus, aperture, material,
                      #   vignetting, lighting, inplane; none by default (RC 0.11.0: lm.fixed moved here, "grid" renamed "camera")
 
@@ -19,6 +23,8 @@ init = ""                # "grid:<record>" | "lens:<record>": replaces the front
 checkpoint_each = "off"  # write lens_it<N>.json | grid_it<N>.json, poses_it<N>.json, state_it<N>.json after every iteration
 render_init = "off"      # diagnostic: render the start state and return
 render_state = ""        # diagnostic: render the masked pixels with this state file (state.json) and return (the state's page_flip holds)
+optimizer_log = ""       # EXPERIMENT (nlls5): append a per-iteration line of the LM to this file (the driver's, `calibration_checkpoints`;
+                         #   version 3: [optimizer] log); empty = none
 raw = ""                 # blob front-end: the photographs' RAW files (each the image's stem, .cr2/.arw/.nef/.dng): the camera settings from EXIF
 # lens_identity = {make = "Sigma", model = "14mm F1.4 DG DN"}   # OPTIONAL (absent = EXIF's lens; make, model, serial, one at least):
 #                                                            # the lens, where EXIF misnames it (an adapted lens)
@@ -41,9 +47,9 @@ sensor_mm = 22.3     # sensor width [mm]
 f_mm = 17.0          # nominal focal length [mm] (the nominal pinhole of a grid start; the aperture start)
 fnumber = 8.0        # f-number N of the aperture start r₀ = f / (2N)
 lens_coverage = "sensor"   # where light falls on the sensor: "sensor" = the lens lights the whole sensor (its rectangle; nothing is
-                           #   measured), else the path of the capture set's measured image region (an rc/image_region/v1.0 record:
+                           #   measured), else the path of the capture set's measured image region (an rc/image_region/v2.0 record:
                            #   its keyed step, Features' detect_image_circle on the set's own frames; owner ruling 2026-11-15)
-sensor_characterisation = ""   # the body's sensor characterisation (a vgio/sensor_characterisation record): each RAW photograph's sensor
+sensor_characterization = ""   # the body's sensor characterisation (a vgio/sensor_characterization record): each RAW photograph's sensor
                                #   model (black, noise, defects) resolved from it by its EXIF; empty = none named (a named path that
                                #   does not exist is refused); "none" is retired (RC 0.11.2): `sensor_model = "off"`
 sensor_model = "auto"          # whether the run uses the sensor model: "auto" (the owner's default, 2026-11-15: a record present —
@@ -55,8 +61,8 @@ sensor_model = "auto"          # whether the run uses the sensor model: "auto" (
 lattice = "derived"            # the geometry lattice of a grid start (owner rulings 2026-11-15): "derived" = the start source's OWN
                                #   lattice (T. Schöps's camera) extended over the sensor ∩ lens coverage, split exactly by the
                                #   integer m whose present nodes come closest to `node_count` without exceeding it (no node_count:
-                               #   m = 1, his cell; `exact_start`) | "node_count" = square cells over the image region's bounding
-                               #   box, the present nodes nearest `node_count` from below (a PARAMETRIC start: `region_start`).
+                               #   m = 1, his cell; GridStart's exact resample) | "node_count" = square cells over the image region's bounding
+                               #   box, the present nodes nearest `node_count` from below (a PARAMETRIC start, GridStart's).
                                #   Derivation of the default: every grid start of record but the blob front end's parametric session
                                #   cameras is a Schöps start, and his own lattice (m = 1) runs the 14 mm refinement at 88 s/it on the
                                #   GPU against ≈ 300 s at the 40 px subdivision, rel-RMS equal to 3 digits (dgx01 A/B, 2026-11-15).
@@ -145,7 +151,7 @@ support_min = 0.1    # a node with less than this share of the mean data weight 
 # the gauge V(centre) = 1 is exact (the centre's free direction eliminated); no key pins it
 smoothness = { type = "pspline", order = 3, weight = 0.0 }   # [vignetting.smoothness]: the closed-form vignetting solve's Δ³ penalty over the
                           # free nodes (weight normalized as the grid's; 0 = none; "gcv" = chosen by generalized cross-validation
-                          # in every solve; not with sweep.joint) | "none"
+                          # in every solve; not with sweep.radiometry = "joint_radiometry") | "none"
 boundary_order = 2   # the dependent nodes' extrapolation past the supported nodes, 2 (Δ²c = 0) | 3 (Δ³c = 0)
 chart = "projective"  # the chart of the normalized radius: projective ρ = d / (r_max + d) (Core 0.10.11's knots: the linear chart's pixel
                      # spacing up to r_max and p − 1 knots past it at that spacing, then the span to 1: no pixel is ever clamped, whatever the
@@ -163,7 +169,13 @@ sdf = ""                            # the design's distance map → the printed-
 ink_spread_mm = 0.0                 # ink spread δ [mm], held
 print_sigma_mm = 0.028              # print blur σ_print [mm], the edge's width, held
 
-[lm]
+[optimizer]
+# The refinement's optimizer (RadiometricCamera's RadiometricRefinement: its `optimizer`; read by `read_calibration`). Version 1 named
+# this table [lm]; version 3 held its stops (now [levenberg_marquardt.stops]) and its log (now [io] optimizer_log) here.
+type = "levenberg_marquardt"   # VisualGeometryToolkitCore's LevenbergMarquardt, its damping Levenberg's λ·I (the algorithm's default)
+
+[levenberg_marquardt.stops]
+# The refinement's solve's stop settings (Core's LmStops, the `stops` of `solve`; Core's table name, configuration version 2's C16).
 max_iter = 50        # LM iterations at most: the safety cap (owner ruling 2026-11-11); a tolerance stop ends a converged run first
 max_time = 10800.0   # wall-clock budget of the LM [s]
 ftol = 5.0e-4        # Core's LmStops `ftol` (NLLSsolver reldcost): stop once an accepted step lowers the cost by less than ftol · F.
@@ -175,16 +187,16 @@ ftol = 5.0e-4        # Core's LmStops `ftol` (NLLSsolver reldcost): stop once an
 xtol_rel = 1.0e-8    # Core's LmStops `xtol_rel` (Core 0.10.11): Ceres' relative step test, stop once ‖Δx‖ ≤ xtol_rel · (‖x‖ + xtol_rel),
                      #   Euclidean norms of the step and of the free variables (owner 2026-11-15; the key Core's name, 2026-11-16). The
                      #   absolute step test (Core's `xtol`, NLLSsolver's dstep) is Core's of record: no key here
-log = ""             # EXPERIMENT (nlls5): append a per-iteration line of the LM to this file; empty = none
 
 [sweep]
 lm_chunk = 0         # LM iterations between closed-form (lighting, vignetting, μ) sweeps; 0 = no sweeps
 iterations = 5       # block-solve iterations of one sweep
-joint = "off"        # solve the closed-form blocks jointly (solve_radiometry_gn!)
+radiometry = "radiometry_block_descent"   # the closed-form blocks' algorithm: "radiometry_block_descent" | "joint_radiometry" (their
+                                          #   joint Levenberg–Marquardt, of the [optimizer]); version 2: joint = "off" | "on"
 
 [resume]
 state = ""             # continue from this state file (state.json)
-iteration_offset = 0   # iteration numbering of the resumed run
+iteration_offset = 0   # iteration numbering of the resumed run (the checkpoints' and the optimizer log's, `calibration_checkpoints`)
 sweep = "off"          # closed-form sweep on the resumed state
 
 [selfcheck]

@@ -50,7 +50,7 @@ RadiometricCamera
 ## Data conventions
 
 Pixel coordinates are COLMAP convention (pixel i spans [i, i+1), centre i + 0.5): every sensor position 𝐩 of the package —
-the cameras' K, the focus and vignetting splines, the masks, the detections — is in them (`𝐩_of_pixel``(u, v)` of
+the cameras' K, the focus and vignetting splines, the masks, the detections — is in them (`sensor_position``(u, v)` of
 Julia's 1-based pixel `(u, v)`). Camera frame x right, y down, z forward; a photograph is the `RadiometricCameraModel` at a
 pose, VisualGeometryToolkitCore's camera → world `EuclideanMap` (`R = R_cw`, `t` = the camera centre 𝐜; world = the board / session frame, metres). Photographs are
 RAW files (VisualGeometryToolkitFeatures' `load_raw_mosaic`, linearised under each photograph's sensor model:
@@ -62,7 +62,7 @@ board textures are read linearly too, as the renderers see them.
 
 ```
 src/RadiometricCamera.jl            module (the identifier → paper-symbol table is its docstring)
-(VisualRadiometryToolkitCore)       RadiometricCameraModel (Θ_d, Θ_f, r, V: the camera, one object), 𝔣, π̂⁻¹, the world rays; Focus;
+(VisualRadiometryToolkitCore)       RadiometricCameraModel (Θ_d, Θ_f, r, V: the camera, one object), focus_point, backproject, the world rays; Focus;
                                     the vignetting fields; the sensor domain ℐ and the quadrature rules; EnvironmentLight; Material
                                     {Θ_m} with D, G₂, F_c, visible-normal sampling and f^CT — the generic radiometric types
 src/camera/                         the geometric camera's chief-ray models and the kernels' view of the radiometric camera
@@ -71,7 +71,7 @@ src/camera/                         the geometric camera's chief-ray models and 
   models/                             pixel_camera.jl: any VisualGeometryToolkitCore lens as Core's pixel camera (a BoundedCamera of a
                                       CameraModel: Lens(DoubleSphere), KannalaBrandt, Division — BlobBoards' model —, the 14-coefficient
                                       chain, …) and its LM box and scale; grid_camera.jl: Core's spline cameras (a SplineLens camera
-                                      and its per-tile windows) as chief-ray models, grid_model (any camera → the grid)
+                                      and its per-tile windows) as chief-ray models, GridStart (any camera → the grid)
   view.jl                             the kernels' View of the camera at a pose (Θ_e): one-line forwards to VisualRadiometryToolkitCore's
                                       maps; flat_vignetting, the calibration's start of V
   vignetting.jl, pose.jl              the vignetting's rules and gauge; the pose
@@ -79,17 +79,17 @@ src/target/                         board.jl (𝓑: VisualRadiometryToolkitCore'
                                     texture, printed edge, and its own state, the warping h — and the calibration's share: the light
                                     sphere, the warping's free parameters, the distance map's reader), target_radiometry.jl
 src/image_formation/                radiance.jl (L_c, the per-basis responses), flux.jl (RenderSettings, Φ_pixel, masks)
-src/calibration/                    state.jl (CalibrationState), weighting.jl (the rows' weights: whitened under the sensor
+src/calibration/                    state.jl (CalibrationData, CalibrationParameters), weighting.jl (the rows' weights: whitened under the sensor
                                     noise, or as measured), precision.jl, closed_form.jl (closed-form Θ_l, Θ_v, μ), smoothness.jl,
                                     problem_spec.jl (the problem from the options), lm/ (per_view.jl: variable blocks, PerViewResidual,
                                     the pathwise computeresjac; per_tile.jl, per_tile_smoothness.jl: the grid models' per-tile blocks),
                                     device/ (workers.jl, flux_kernels.jl, jacobian_kernels.jl: the KernelAbstractions functors, one
-                                    kernel per backend), calibrate.jl (refine_calibration!, calibrate), resume.jl
+                                    kernel per backend), calibrate.jl (RadiometricCalibration, calibrate), resume.jl
 src/start/                          the start: frontends/ (calibration_session.jl, schoeps_run.jl), start_poses.jl, image_region.jl,
-                                    focus_start.jl, masks.jl, radiometric_start.jl, start_calibration.jl (StartGeometry, start_calibration, load_calibration_start), prepare.jl,
+                                    focus_start.jl, masks.jl, radiometric_start.jl, calibration_start.jl (StartGeometry, start_geometry, load_calibration_start), prepare.jl,
                                     start_record.jl (the start record)
 src/diagnostics/                    monitor.jl, selfcheck.jl, render.jl
-src/options/                        tables.jl, toml.jl (PipelineOptions from TOML: pipeline_options, config_dict), device.jl, retired.jl
+src/options/                        tables.jl, toml.jl (RunOptions and CalibrationSettings from TOML: pipeline_options, config_dict), device.jl, retired.jl
 src/io/                             photographs.jl (photos, BlobBoards sessions), camera_models.jl (lens / grid records, Schöps import),
                                     run_outputs.jl (save_radiometric_calibration), records.jl (RC's record kinds)
 bin/refine.jl                       the refinement driver (--config=<toml>; configs/default.toml lists every key)

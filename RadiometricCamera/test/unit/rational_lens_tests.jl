@@ -1,6 +1,6 @@
 @testitem "division lens (BlobBoards division model)" setup = [RCFixtures] begin
-    using RadiometricCamera: build_problem, compute_mask, Focus, FocusSpline, grid_model, in_domain, Material, PerViewResidual,
-                             TexturedTarget, render_view, RenderSettings, sphere_radius, View, chief_ray, 𝔟
+    using RadiometricCamera: _build_problem, compute_mask, Focus, FocusSpline, _image_start, in_domain, Material, PerViewResidual,
+                             TexturedTarget, render_view, RenderSettings, sphere_radius, View, chief_ray
     using StaticArrays, LinearAlgebra, Statistics, ForwardDiff
     using VisualGeometryToolkitCore: exp_so3
     using VisualRadiometryToolkitCore: TensorProductVignetting
@@ -35,19 +35,19 @@
     # the LM machinery with a rational lens: Jacobian columns of f (tied: the aspect W/H fixed) and the two coefficients vs finite differences
     # of the block's own update (Core's ParameterManifold: f on its log chart)
     tex = fixture_board()
-    board = TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], tex; facing = [0.0, 0.0, 1.5])
+    board = RadiometricCamera.with_facing(TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], tex), [0.0, 0.0, 1.5])
     tps_r = FocusSpline(VgtkCore.grid_nodes(3, VgtkCore.Rect(0, 0, W, H))); focus_r = Focus(tps_r, fill(1 / 1.5, 9))
     poses = [VgtkCore.EuclideanMap(SMatrix{3, 3}(exp_so3(SVector(π, 0.0, 0.0)) * exp_so3(SVector(0.15 * cos(k), 0.12 * sin(k), 0.1 * k))), SVector{3}(SVector(0.3 * cos(k), 0.3 * sin(k), 1.4 + 0.1 * k)); check = false) for k in 1:2]
-    vig_r = TensorProductVignetting((4, 4), VgtkCore.Rect(0, 0, W, H); degree = 2); b = 𝔟(board); r_SH = sphere_radius(b, [p.t for p in poses])
+    vig_r = TensorProductVignetting((4, 4), VgtkCore.Rect(0, 0, W, H); degree = 2); b = VgtkCore.centroid(board); r_SH = sphere_radius(b, [p.t for p in poses])
     camera_r = RadiometricCameraModel(lens, focus_r, 0.0386, vig_r)
     @test has_lens(View(poses[1], camera_r).geometric, VgtkCore.Division{2, Float64})     # the kernels' view keeps the rational lens
     light_r = EnvironmentLight(SphericalHarmonicMap(2.0, 2), b, r_SH); mat_r = Material()
     st = RenderSettings(; n_𝐩 = 2, n_ρ = 2, n_φ = 6, N = 4)
     masks = [compute_mask(camera_r, p, board, st; δ = 0.02, backend = RadiometricCamera.KernelAbstractions.CPU()) for p in poses]
     targets = [render_view(k, camera_r, poses[k], mat_r, light_r, board, st, masks[k]) for k in 1:2]
-    s = CalibrationState(board, st, camera_r, poses, mat_r, light_r, targets; masks)
-    prob, idx = build_problem(s; fixed = (:aspect,))
-    res = get(prob.problem.costs, PerViewResidual{9})[1]
+    s = calibration_problem(board, st, camera_r, poses, mat_r, light_r, targets; masks)
+    prob, idx = _build_problem(s.f, s.u0; fixed = (:aspect,))
+    res = filter(c -> c isa PerViewResidual{9}, prob.blocks)[1]
     vars = RC.NLLSsolver.getvars(res, prob.variables)
     @test vars[2] isa VgtkCore.SubsetManifold && free_names(vars[2]) == (:f, :cx, :cy, :d1, :d2) && (q = pinhole_θ(block_camera(vars[2], lens)); q[2] / q[1] ≈ 0.76 / 1.35)
     r0, J = RC.NLLSsolver.computeresjac(RC.static(127), res, vars...)
@@ -143,14 +143,14 @@
         P = [SVector(x, y) for x in range(0.0, 640.0, length = 41), y in range(0.0, 640.0, length = 41)]
         ang(a, b) = atan(norm(cross(a, b)), dot(a, b))
         for (G, tol) in ((8, 0.04), (14, 5e-3))
-            gl = grid_model(src, G, G; coverage = VgtkCore.valid_domain(src))
+            gl = _image_start(src, (G, G); coverage = VgtkCore.valid_domain(src)).camera
             @test all(all(isfinite, n) for n in VgtkCore.directions(VgtkCore.model(gl)))
             @test all(in_domain(src, p) for p in P if in_domain(gl, p)) && count(p -> in_domain(gl, p), P) > 0.5 * count(p -> in_domain(src, p), P)
             @test maximum(ang(normalize(chief_ray(gl, p)), chief_ray(src, p)) for p in P if in_domain(gl, p)) < tol
             ts = range(0.0, 0.5, length = 26)
             θs = [acos(clamp(normalize(chief_ray(gl, SVector(320 + 640t, 320 + 640t)))[3], -1.0, 1.0)) for t in ts]
             inside = [in_domain(src, SVector(320 + 640t, 320 + 640t)) for t in ts]
-            # outward past the source's edge: since 2026-11-04 the grid is the P-spline fit (Estimation's pspline_grid) over the source's
+            # outward past the source's edge: since 2026-11-04 the grid is the P-spline fit (Estimation's PSpline) over the source's
             # valid domain, whose nodes outside it carry the third-difference penalty's continuation (the curvature carried on) instead of
             # the quasi-interpolation's linear extrapolation — on 14 × 14 it turns back by 1.3° past the fold (27.2° → 25.9° at the
             # corner), at points outside the grid's domain, which no pixel reads; bounded here at 2°

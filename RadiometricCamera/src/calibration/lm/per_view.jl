@@ -21,7 +21,6 @@
 
 # The pose block of a view: VisualGeometryToolkitCore's `LeftRigidManifold6` on its camera → world map, an NLLSsolver variable through
 # Core's manifold adapter (6 coordinates (ω, ρ); `update` re-anchors with Core's `recenter`); its pose is `model(block)`.
-const _PoseBlock = VgtkCore.LeftRigidManifold6{Float64}
 
 # The lens block of a parametric model: VisualGeometryToolkitCore's `ParameterManifold` of its pixel camera's model with the LM's search
 # box (`lm_box`) and the image-size coordinate scale (`lm_scale`), `restrict`ed to the free parameters (`lens_free`) — an NLLSsolver
@@ -37,8 +36,8 @@ and those `fixed` names — the stack's one parameter-holding keyword, expanded 
 groups such as `:k`, `:p`; an entry that names nothing is an `ArgumentError`). Holding `:aspect` (f_y/f_x) moves the two focal
 lengths together at their ratio. Holding `cx, cy` removes the principal-point ↔ rotation gauge of narrow-FOV lenses.
 `held`: no parameter is free (`fixed = parameter_names(model(camera))`, a Core lens to be sampled into a grid) — the block then keeps
-the default names, which NLLSsolver requires to be non-empty, and `run_lm!` holds it fixed. The grid lenses have no such block:
-they are refined per tile (`run_lm_grid!`).
+the default names, which NLLSsolver requires to be non-empty, and `_lm_views!` holds it fixed. The grid lenses have no such block:
+they are refined per tile (`_lm_tiles!`).
 """
 function lens_free(c::_PixelCamera; fixed = ())
     m = VgtkCore.model(c)
@@ -49,7 +48,7 @@ function lens_free(c::_PixelCamera; fixed = ())
     return names, held
 end
 lens_free(lens; kwargs...) =
-    throw(ArgumentError("$(nameof(typeof(lens))): a grid lens has no per-view lens block; use the per-tile grid route (build_problem_grid / run_lm_grid!)"))
+    throw(ArgumentError("$(nameof(typeof(lens))): a grid lens has no per-view lens block; use the per-tile grid route (_build_problem_grid / _lm_tiles!)"))
 
 """
     lens_manifold(camera; fixed = ()) -> SubsetManifold
@@ -201,7 +200,7 @@ function _tied_material_coordinates(u, start::Integer, n::Integer, c::Integer)
 end
 # The material and the surface finite.
 _finite_material(m::Material, s::TargetState) =
-    all(isfinite, Θ_m_nonlinear(m)) && isfinite(m.diffuse_weight) && all(isfinite, s.h) && all(isfinite, s.edge) && all(isfinite, s.inplane)
+    all(isfinite, nonlinear_parameters(m)) && isfinite(m.diffuse_weight) && all(isfinite, s.h) && all(isfinite, s.edge) && all(isfinite, s.inplane)
 """Number of free height parameters of the block: `HEIGHT_NFREE` when the warping is free (dual columns), else 0."""
 n_height_free(::MaterialVar{T, NH}) where {T, NH} = NH > 0 ? HEIGHT_NFREE : 0
 NLLSsolver.nvars(v::MaterialVar) = static(1 + n_material_nonlinear(v) + n_height_free(v) + n_inplane(v))
@@ -212,10 +211,10 @@ n_inplane(::MaterialVar{T, NH, NI}) where {T, NH, NI} = NI
 (α > 0), η = 1 + eᵘ (η > 1: a dielectric in air; the floor keeps a value rounded to η = 1 movable), μ = lo + (hi − lo) σ(w) on the
 block's `mu_bounds`; held (`HM`, `fixed = (:material,)`): unchanged."""
 function _material_update(v::MaterialVar, u, start)
-    θ = Θ_m_nonlinear(v.mat)
+    θ = nonlinear_parameters(v.mat)
     θ′ = SVector(ntuple(i -> i <= 2 ? θ[i] * exp(u[start + i - 1]) : 1 + max(θ[i] - 1, 1e-9) * exp(u[start + i - 1]), Val(8)))
     lo, hi = v.mu_bounds
-    return with_μ(with_nonlinear(v.mat, θ′), _μ_chart(v.mat.diffuse_weight, u[start + 8], lo, hi))
+    return with_diffuse_weight(with_nonlinear(v.mat, θ′), _μ_chart(v.mat.diffuse_weight, u[start + 8], lo, hi))
 end
 _material_update(v::MaterialVar{T, NH, NI, HB, CH, true}, u, start) where {T, NH, NI, HB, CH} = v.mat
 function NLLSsolver.update(v::MaterialVar{T, NH, NI, HB, CH, HM}, u, start = 1) where {T, NH, NI, HB, CH, HM}
@@ -243,7 +242,7 @@ end
 return of a Jacobian, beside `_log_r_column!`."""
 @inline function _chart_material_columns!(Jm, lay, m::MaterialVar)
     lay.μ_col > 0 || return Jm
-    θ = Θ_m_nonlinear(m.mat)
+    θ = nonlinear_parameters(m.mat)
     @inbounds for i in 1:8
         Jm[:, lay.μ_col - 9 + i] .*= (i <= 2 ? θ[i] : θ[i] - 1)
     end
@@ -257,7 +256,7 @@ end
 
 THE bounded chart of μ (decision 2026-10-31): `μ′ = lo + (hi − lo) σ(w₀ + w)`, `w₀` the logit of μ on `(lo, hi)` (clamped 1e-9 inside,
 so a μ at a bound stays movable): the calibration LM's material block (`MaterialVar`) and the closed-form joint solve
-(`solve_radiometry_gn!`) step μ on it. Device-safe.
+(`_lm_radiometry!`) step μ on it. Device-safe.
 """
 @inline function _μ_chart(μ, w, lo, hi)
     t = clamp((μ - lo) / (hi - lo), 1e-9, 1 - 1e-9)
@@ -273,7 +272,7 @@ end
 # an NLLSsolver variable through Core's adapter. The gauge `V(𝐜) = 1` is held exactly, always: the centre's direction is absent from
 # `Z` (`gauge_basis`), and the start has V(𝐜) = 1 (`gauge_center_value`).
 """The free directions `Z` of the state's vignetting: `vignetting_basis` under its rule without the centre's direction (`gauge_basis`)."""
-vignetting_basis(s::CalibrationState) = gauge_basis(s.camera.vignetting, vignetting_basis(s.camera.vignetting, s.vig_rule))
+vignetting_basis(f::CalibrationData, θ::CalibrationParameters) = gauge_basis(θ.camera.vignetting, vignetting_basis(θ.camera.vignetting, f.vig_rule))
 
 """
     LightingVar(light; channel = 0)
@@ -311,28 +310,29 @@ Cost block of view `k`: residual `Φ_c(𝐮; Θ̄) − ϕ_c(𝐮)` over the mask
 struct PerViewResidual{N} <: NLLSsolver.AbstractResidual
     k::Int
     idx::SVector{7, Int}
-    state::CalibrationState{N}
+    f::CalibrationData
+    θ::CalibrationParameters{N}
 end
 Base.eltype(::PerViewResidual) = Float64
 NLLSsolver.ndeps(::PerViewResidual) = static(7)
-NLLSsolver.nres(r::PerViewResidual) = n_channels(r.state) * length(r.state.px[r.k])   # one residual per measured channel and pixel
+NLLSsolver.nres(r::PerViewResidual) = n_channels(r.f) * length(r.f.px[r.k])   # one residual per measured channel and pixel
 NLLSsolver.varindices(r::PerViewResidual) = r.idx
 NLLSsolver.getvars(r::PerViewResidual{N}, vars::Vector) where {N} =
-    (vars[r.idx[1]]::_PoseBlock, vars[r.idx[2]]::_LensBlock, vars[r.idx[3]]::_FocusBlock,
+    (vars[r.idx[1]]::VgtkCore.LeftRigidManifold6{Float64}, vars[r.idx[2]]::_LensBlock, vars[r.idx[3]]::_FocusBlock,
      vars[r.idx[4]]::ApertureVar{Float64}, vars[r.idx[5]]::MaterialVar{Float64}, vars[r.idx[6]]::VgtkCore.LinearSubspaceManifold, vars[r.idx[7]]::LightingVar)
 
 """View of the residual's variables (element type generic)."""
-@inline function _view_of(r::PerViewResidual, pose::_PoseBlock, dist::_LensBlock, foc::_FocusBlock, ap::ApertureVar)
-    c = r.state.camera
+@inline function _view_of(r::PerViewResidual, pose::VgtkCore.LeftRigidManifold6{Float64}, dist::_LensBlock, foc::_FocusBlock, ap::ApertureVar)
+    c = r.θ.camera
     return View(VgtkCore.model(pose), VgtkCore.with_model(c.geometric, VgtkCore.model(dist)), VgtkCore.model(foc), ap.r)
 end
 
 """The per-view residual on every backend (NLLSsolver's `computeresidual`, per_tile.jl): the flux kernel (device/jacobian_kernels.jl, `_flux_device`)
 minus the observed vector."""
-function _block_residual(r::PerViewResidual, pose::_PoseBlock, dist::_LensBlock, foc::_FocusBlock,
+function _block_residual(r::PerViewResidual, pose::VgtkCore.LeftRigidManifold6{Float64}, dist::_LensBlock, foc::_FocusBlock,
                         ap::ApertureVar, m::MaterialVar, vg::VgtkCore.LinearSubspaceManifold, lt::LightingVar)
     is_valid(m) || return fill(NaN, NLLSsolver.nres(r))      # a step the material block could not represent: rejected
-    s = r.state
+    f, θ = r.f, r.θ
     view = _view_of(r, pose, dist, foc, ap)
     # a non-finite trial state must yield a NaN cost (the device kernels would silently render zero flux
     # for NaN rays, which leaves NLLSsolver's damping loop without an exit condition); the material block's finiteness is its
@@ -340,8 +340,8 @@ function _block_residual(r::PerViewResidual, pose::_PoseBlock, dist::_LensBlock,
     finite = all(isfinite, view.pose.t) && all(isfinite, view.pose.R) && all(isfinite, VgtkCore.parameter_vector(view.geometric.camera)) &&
              all(isfinite, view.focus.t̂_i) && isfinite(view.r) && all(isfinite, control_points(VgtkCore.model(vg))) && all(isfinite, coefficients(lt.light))
     finite || return fill(NaN, NLLSsolver.nres(r))
-    fluxv = _flux_device(s, r.k, view, VgtkCore.model(vg), m.mat, lt.light, m.surface)
-    return _whiten(_view_weights(s.weights, r.k), _channel_rows(fluxv, s.channel) .- s.ϕ[r.k])   # the rows' weights (weighting.jl)
+    fluxv = _flux_device(f, θ, r.k, view, VgtkCore.model(vg), m.mat, lt.light, m.surface)
+    return weighted_rows(_view_weights(f.weights, r.k), _channel_rows(fluxv, f.channel) .- f.ϕ[r.k])   # the rows' weights (weighting.jl)
 end
 
 @inline _bit(flags, i) = (Int(flags) >> (i - 1)) & 1 == 1
@@ -401,9 +401,9 @@ end
 """The focus's nodal weights at every sensor sample of pixel `(u, v)` (closure-free for type stability): Core's `nodal_weights` of
 the focus's thin plate spline system at the sample's sensor position."""
 @inline _nodal_weights_at(tps, sensor, u, v, ::Val{NS}) where {NS} =
-    ntuple(ks -> VgtkCore.nodal_weights(tps.sys, 𝐩_sample(sensor, ks, u, v)), Val(NS))
+    ntuple(ks -> VgtkCore.nodal_weights(tps.sys, sensor_sample(sensor, ks, u, v)), Val(NS))
 
-"""Chain rule for the focus columns of one pixel: `J[row, focus_cols[i]] = Σ_ks ∂Φ/∂t̂(𝐩_ks) · gᵢ(𝐩_ks)`."""
+"""Chain rule for the focus columns of one pixel: `J[row, focus_cols[i]] = Σ_ks ∂Φ/∂inverse_focus_distance(𝐩_ks) · gᵢ(𝐩_ks)`."""
 @inline function _focus_chain!(Jm, row0::Integer, dt̂::SMatrix{3}, g, focus_cols)
     fc0 = first(focus_cols) - 1
     @inbounds for c in 1:3, i in 1:length(focus_cols)
@@ -420,7 +420,7 @@ end
 parameters constant, the nodal heights seeded at `off_h + 1:HEIGHT_NC` when `off_h > 0` (free warping), the in-plane print error's
 parameters at `off_i + 1:INPLANE_NC` when `off_i > 0`; `sd(x, slot)` = the caller's seeding function. Returns `(mat_d, surf_d)`."""
 function _material_dual(m::Material, surf::TargetState, sd, off_m::Integer, ::Type{D}; off_h::Integer = 0, off_i::Integer = 0) where {D}
-    θm = Θ_m_nonlinear(m)
+    θm = nonlinear_parameters(m)
     mat_d = Material(sd(θm[1], off_m + 1), sd(θm[2], off_m + 2),
                      SVector{3, D}(ntuple(i -> sd(θm[2 + i], off_m + 2 + i), Val(3))),
                      SVector{3, D}(ntuple(i -> sd(θm[5 + i], off_m + 5 + i), Val(3))), sd(m.diffuse_weight, 0))
@@ -430,14 +430,17 @@ function _material_dual(m::Material, surf::TargetState, sd, off_m::Integer, ::Ty
     return mat_d, surf_d
 end
 
-"""The LM's Gauss–Newton blocks `(cost, Jᵀr, JᵀJ)` of a view (NLLSsolver's `computecostgradhess`, per_tile.jl), formed on the
-state's backend (`_view_jacobian`, `_gauss_newton_blocks`): the Jacobian never reaches the host. The cost is `computecost`'s (½‖r‖² of
-the same residual, read back: `nres` values)."""
-function _block_normal_equations(varflags, r::PerViewResidual, vars)
-    v = _view_jacobian(varflags, r, vars...)
-    g, H = _gauss_newton_blocks(v.J, v.res, v.T, v.lay, r.state.run)
-    return 0.5 * Float64(NLLSsolver.sqnorm(Array(v.res))), g, H
+"""The LM's Gauss–Newton blocks `(cost, Jᵀr, JᵀJ)` of a residual block, a view or a tile (NLLSsolver's `computecostgradhess`,
+per_tile.jl), formed on the state's backend (`_block_jacobian`, `_gauss_newton_blocks`): the Jacobian never reaches the host. The
+cost is `computecost`'s, ½‖r‖² of the block's cost rows (`_cost_rows`)."""
+function _block_normal_equations(varflags, r, vars)
+    b = _block_jacobian(varflags, r, vars)
+    g, H = _gauss_newton_blocks(b.J, b.res, b.T, b.lay, r.f.run)
+    return 0.5 * Float64(NLLSsolver.sqnorm(_cost_rows(b, r))), g, H
 end
+"""A view's Jacobian block (`_view_jacobian`) and its cost rows: the same residual, read back (`nres` values)."""
+_block_jacobian(varflags, r::PerViewResidual, vars) = _view_jacobian(varflags, r, vars...)
+_cost_rows(v, ::PerViewResidual) = Array(v.res)
 
 # ---- the blocks concurrently ------------------------------------------------------------------------------------------------
 # One view's kernels cover a few thousand pixels: a few percent of a device's resident threads (dgx01's B200: 6000 px per launch), so
@@ -448,7 +451,7 @@ end
 # same values bit for bit, W + 1 blocks' kernels on the device at once (`_windowed`).
 
 """
-    _window_width(s, list) -> W
+    _window_width(f, θ, list) -> W
 
 The blocks a request starts ahead (`_windowed`), derived at run time from the device and the problem (owner ruling 2026-11-13: no
 constant, no config key — an execution setting that changes no value):
@@ -462,11 +465,11 @@ constant, no config key — an execution setting that changes no value):
 - clamped to `1 … length(list)`.
 Every value is the same at any W (`_windowed`); the W of a run is recorded in its provenance (`window_width`).
 """
-function _window_width(s::CalibrationState, list)
+function _window_width(f::CalibrationData, θ::CalibrationParameters, list)
     n = length(list)
     n == 0 && return 1
-    be = s.backend
-    KA.isgpu(be) || return clamp(VgtkCore.device_resident_threads(be), 1, n)
+    be = f.backend
+    KA.isgpu(be) || return clamp(VgtkCore.device_resident_threads(be), 1, n)   # the host: its threads (Core's)
     cap = lock(() -> get(_CAPACITY, typeof(be), nothing), _DEVICE_CACHE_LOCK)
     if cap === nothing
         @warn "no resident-thread query for $(typeof(be)): the LM's blocks run one at a time" maxlog = 1
@@ -474,17 +477,17 @@ function _window_width(s::CalibrationState, list)
     end
     px = sum(_block_pixels, list) / n
     occ = ceil(Int, cap / max(px, 1.0))
-    w = _device_entry(s, :window)
+    w = _device_entry(f, :window)
     bytes = w === nothing ? 0 : w.block_bytes[]
     mem = floor(Int, VgtkCore.device_free_bytes(be) / (WINDOW_MEMORY_FOOTPRINT * max(bytes, 1)))
     return clamp(min(occ, mem), 1, n)
 end
-_block_pixels(r::PerViewResidual) = length(r.state.px[r.k])
+_block_pixels(r::PerViewResidual) = length(r.f.px[r.k])
 _block_pixels(r) = length(r.pix)
 """Note the device bytes `b` of a block's job of the state's registered problem (its window's `block_bytes`, atomic: the blocks run on
 concurrent workers), the window's memory bound (`_window_width`); without a registered problem, nothing."""
-function _note_block_bytes!(s::CalibrationState, b::Integer)
-    w = _device_entry(s, :window)
+function _note_block_bytes!(f::CalibrationData, b::Integer)
+    w = _device_entry(f, :window)
     w === nothing || (w.block_bytes[] = Int(b))
     return nothing
 end
@@ -496,51 +499,50 @@ others run, so the estimate is an upper bound."""
 const WINDOW_MEMORY_FOOTPRINT = 0.4
 
 """
-    _register_window!(s, problem, select; width = nothing)
+    _register_window!(f, θ, bundle, select; width = nothing, vectors = bundle)
 
-Enable the concurrent evaluation (`_windowed`) of the residual blocks of `problem` whose type `select` accepts (in the problem's order,
-as NLLSsolver visits them): `width` blocks ahead of each request, or (`nothing`) `_window_width`'s, derived after the first block.
-`run_lm!` (the views), `run_lm_grid!` (the tiles) and the stall postcondition register their problem and unregister it on exit
+Enable the concurrent evaluation (`_windowed`) of the residual blocks of `bundle` (a [`CalibrationBundle`](@ref)) whose type `select`
+accepts (in NLLSsolver's visit order, `_visit_order`): `width` blocks ahead of each request, or (`nothing`)
+`_window_width`'s, derived after the first block. `vectors` is where the requests' variables live (`_trial_vectors`): the bundle's own
+variables, or the solver's while it solves (`bundle.solver`, which VisualGeometryToolkitCore's `prepare_evaluation!` fills).
+`_lm_views!` (the views), `_lm_tiles!` (the tiles) and the stall postcondition register their problem and unregister it on exit
 (`_unregister_window!`).
 """
-_register_window!(s::CalibrationState, p::VgtkCore.LmProblem, select; width::Union{Nothing, Integer} = nothing) =
-    _register_window!(s, p.problem, select; width)                           # an LM problem: its NLLSsolver problem's blocks
-function _register_window!(s::CalibrationState, problem, select; width::Union{Nothing, Integer} = nothing)
-    _unregister_window!(s)
-    _ensure_device!(s); _height_board(s); _view_phi(s, 1)        # the device cache's lazy entries, built before workers read it
-    list = [c for T in keys(problem.costs) if select(T) for c in get(problem.costs, T)]
+function _register_window!(f::CalibrationData, θ::CalibrationParameters, bundle, select; width::Union{Nothing, Integer} = nothing, vectors = bundle)
+    _unregister_window!(f)
+    _ensure_device!(f, θ); _height_board(f, θ); _view_phi(f, θ, 1)        # the device cache's lazy entries, built before workers read it
+    problem = vectors
+    list = [c for c in _visit_order(bundle) if select(typeof(c))]
     pos = IdDict{Any, Int}(c => i for (i, c) in enumerate(list))
-    s.device_cache = merge(s.device_cache, (; window = (; problem, list, pos, width = Ref(width === nothing ? 0 : Int(width)),
+    f.device_cache = merge(f.device_cache, (; window = (; problem, list, pos, width = Ref(width === nothing ? 0 : Int(width)),
                                                          pending = Vector{Any}(nothing, length(list)), block_bytes = Threads.Atomic{Int}(0),
                                                          buffers = IdDict{Task, Any}(), buffers_lock = ReentrantLock())))
     return nothing
 end
-"""The views of a per-view problem concurrently (`_register_window!`)."""
-_register_view_problem!(s::CalibrationState, problem; width = nothing) = _register_window!(s, problem, T -> T <: PerViewResidual; width)
-
 """
-    _with_registered(f, s, problem, idx = nothing; concurrent = true) -> f()
+    _with_registered(work, f, θ, bundle, idx = nothing; concurrent = true, vectors = bundle) -> work()
 
-`f()` with the LM problem `problem` registered on the state `s`, and unregistered on exit whatever `f` does — the one teardown of
-`run_lm!`, `run_lm_grid!` and the grid smoothness's weight selection. A grid problem (`idx`, `build_problem_grid`'s indices) its view
-batches (`_register_grid_problem!`); with `concurrent` its blocks in the window (`_register_window!`: the views of a per-view
-problem, the tiles of a grid problem).
+`work()` with the calibration problem `bundle` (a [`CalibrationBundle`](@ref), its variables in `vectors`: `_register_window!`)
+registered on the data `f` (at the parameters `θ`), and unregistered on exit whatever `work` does — the one teardown of `_lm_views!`,
+`_lm_tiles!` and the grid smoothness's weight selection. A grid problem (`idx`, `_build_problem_grid`'s indices) its view batches
+(`_register_grid_problem!`); with `concurrent` its blocks in the window (`_register_window!`: the views of a per-view problem, the tiles
+of a grid problem).
 """
-function _with_registered(f, s::CalibrationState, problem, idx = nothing; concurrent::Bool = true)
+function _with_registered(work, f::CalibrationData, θ::CalibrationParameters, bundle, idx = nothing; concurrent::Bool = true, vectors = bundle)
     grid = idx !== nothing && hasproperty(idx, :patches)
-    grid && _register_grid_problem!(s, problem, idx)
+    grid && _register_grid_problem!(f, θ, bundle, idx; vectors)
     try
-        concurrent && _register_window!(s, problem, grid ? (T -> T <: PerTileResidual) : (T -> T <: PerViewResidual))
-        return f()
+        concurrent && _register_window!(f, θ, bundle, grid ? (T -> T <: PerTileResidual) : (T -> T <: PerViewResidual); vectors)
+        return work()
     finally
-        concurrent && _unregister_window!(s)            # (its jobs read the grid batch: first)
-        grid && _unregister_grid_problem!(s)
+        concurrent && _unregister_window!(f)            # (its jobs read the grid batch: first)
+        grid && _unregister_grid_problem!(f)
     end
 end
 """Disable the concurrent blocks (`_register_window!`): every job in flight collected and dropped. The width the window ran at stays
 in the device cache (`window_width`, the run's provenance)."""
-function _unregister_window!(s::CalibrationState)
-    w = _device_entry(s, :window)
+function _unregister_window!(f::CalibrationData)
+    w = _device_entry(f, :window)
     w === nothing && return nothing
     for i in eachindex(w.pending)
         job = w.pending[i]
@@ -548,11 +550,11 @@ function _unregister_window!(s::CalibrationState)
         w.pending[i] = nothing
     end
     lock(() -> empty!(w.buffers), w.buffers_lock)            # the solve's Jacobian buffers (`_jacobian_buffers`): released with it
-    s.device_cache = merge(Base.structdiff(s.device_cache, NamedTuple{(:window,)}), (; window_width = w.width[]))
+    f.device_cache = merge(Base.structdiff(f.device_cache, NamedTuple{(:window,)}), (; window_width = w.width[]))
     return nothing
 end
 """The entry `key` of the state's device cache (a registered problem's: `:grid`, `:window`), `nothing` without one."""
-_device_entry(s::CalibrationState, key::Symbol) = (dc = s.device_cache; dc === nothing ? nothing : get(dc, key, nothing))
+_device_entry(f::CalibrationData, key::Symbol) = (dc = f.device_cache; dc === nothing ? nothing : get(dc, key, nothing))
 
 """
     _windowed(f, r, vars, what) -> f(r, vars)
@@ -564,7 +566,7 @@ evaluated here; and, when the state has a registered problem (`_register_window!
 block). A job that failed or whose key differs is dropped (the request evaluates, and reports a failure itself).
 """
 function _windowed(f, r, vars, what)
-    w = _device_entry(r.state, :window)
+    w = _device_entry(r.f, :window)
     w === nothing && return f(r, vars)
     i = get(w.pos, r, 0)
     i == 0 && return f(r, vars)
@@ -575,7 +577,7 @@ function _windowed(f, r, vars, what)
     out = job === nothing ? nothing : (x = try _await(job) catch; nothing end; x !== nothing && x[1] == key ? Some(x[2]) : nothing)
     if w.width[] == 0                                     # the width, after the first block (its kernels' occupancy and bytes)
         out === nothing && (out = Some(f(r, vars)))
-        w.width[] = _window_width(r.state, w.list)
+        w.width[] = _window_width(r.f, r.θ, w.list)
     end
     for j in (i + 1):min(i + w.width[], length(w.list))
         w.pending[j] === nothing || continue
@@ -624,7 +626,7 @@ Replace non-finite Jacobian entries by zero (an isolated derivative singularity 
 state's run record (`run.scrubbed`, `_LmRun`) under `block` (a Symbol, or a layout — `_jacobian_layout`, `_tile_layout` — counting each
 column under its block, `_column_block`); `J`'s columns are along dimension `3 - dims` (`dims = 1`: rows × columns; `dims = 2`:
 columns × rows, the device Jacobian, `_scrub!`). A non-finite derivative is a defect to find, not a case to absorb: a masked or off-board pixel has a finite zero
-row, so every count here is unexpected, and `run_lm!` / `run_lm_grid!` warn with the counts of the fit (`_report_scrubbed`). (A NaN
+row, so every count here is unexpected, and `_lm_views!` / `_lm_tiles!` warn with the counts of the fit (`_report_scrubbed`). (A NaN
 derivative in the light sphere's exit point, zeroed here silently, made the Jacobian rows of every wide-angle pixel zero and stalled
 a fit started at the truth.) Array-generic: the count and the replacement run on `J`'s backend (the LM's device Jacobian, `_scrub!`).
 """
@@ -687,83 +689,147 @@ _hold_material(blocks_held, rides::Bool) =
     :material in blocks_held && rides ? ((:material,), Tuple(k for k in blocks_held if k !== :material)) : ((), Tuple(blocks_held))
 
 """
-    build_problem(s::CalibrationState; fixed = (), height_degree = 0, inplane = false) -> (problem::LmProblem, idx)
+    _build_problem(f::CalibrationData, θ::CalibrationParameters; fixed = (), height_degree = 0, inplane = false) -> (problem::CalibrationBundle, idx)
 
-The per-view LM problem at the state `s`: VisualGeometryToolkitCore's `LmProblem` (the stack's one LM, `lmsolve_chart!`) with one pose
-variable (`_PoseBlock`) per view, the shared distortion / focus / aperture / material / vignetting / lighting variables and one
+The per-view LM problem at the state `s`: a [`CalibrationBundle`](@ref) (VisualGeometryToolkitCore's block contract, solved by its
+`LevenbergMarquardt`) with one pose
+variable (`VgtkCore.LeftRigidManifold6{Float64}`) per view, the shared distortion / focus / aperture / material / vignetting / lighting variables and one
 `PerViewResidual` per view. `fixed` is the one holding keyword: the blocks it names (of `(:poses, :distortion, :focus, :aperture,
 :material, :vignetting, :lighting)`) are held — the problem's `fixed` variables, `idx.free` the free mask; `:material` holds Θ_m alone
 while a free surface parameter rides the block (`_hold_material`) —, the surface parameters it
 names (`SURFACE_HOLDS`: `:height`, `:inplane`) are
 held at their start, and its other entries hold the lens model's parameters by
 Core's names in the lens block (`lens_free`; `(:cx, :cy, :k3)`, `:aspect` the aspect f_y/f_x); an entry that is none of these is an
-`ArgumentError`. A lens with no free parameter is held. The model's structure (as the grid route's `build_problem_grid`): with
+`ArgumentError`. A lens with no free parameter is held. The model's structure (as the grid route's `_build_problem_grid`): with
 `height_degree > 0` the material block carries the board warping's `HEIGHT_NC` nodal heights (`MaterialVar{Float64, HEIGHT_NC}`:
-HEIGHT_NFREE free parameters, h = h₀ + B y with `B = height_basis(s.board)`); with `inplane` the in-plane print error `(a, u)` of
+HEIGHT_NFREE free parameters, h = h₀ + B y with `B = height_basis(f.board)`); with `inplane` the in-plane print error `(a, u)` of
 the surface (Core's `Aspect ∘ Skew`, two dual-number columns) — each unless `fixed` holds it.
 """
-function build_problem(s::CalibrationState{N}; fixed = (), height_degree::Integer = 0,
+function _build_problem(f::CalibrationData, θ::CalibrationParameters{N}; fixed = (), height_degree::Integer = 0,
                        inplane::Bool = false) where {N}
-    K = n_views(s)
-    vv = VgtkCore.restrict(VgtkCore.ParameterManifold(s.camera.vignetting), vignetting_basis(s))   # Θ_v: Core's LinearSubspaceManifold
-    lv = LightingVar(s.light; s.channel)
+    K = n_views(θ)
+    vv = VgtkCore.restrict(VgtkCore.ParameterManifold(θ.camera.vignetting), vignetting_basis(f, θ))   # Θ_v: Core's LinearSubspaceManifold
+    lv = LightingVar(θ.light; f.channel)
     blocks_held, lens_held = _split_fixed(fixed)           # the blocks `fixed` names, and the lens model's parameters
-    lv_d = lens_manifold(geometric(s); fixed = lens_held)
+    lv_d = lens_manifold(geometric(θ); fixed = lens_held)
     NH = _surface_held(fixed, :height) ? 0 : height_nparams(height_degree)   # a free board warping: the nodal heights ride in the material block (as in the grid route)
     inplane = inplane && !_surface_held(fixed, :inplane)
     material_held, blocks_held = _hold_material(blocks_held, NH > 0 || inplane)
-    mv = MaterialVar(s.mat, s.board.state, s.board; height = NH, inplane, s.channel, fixed = material_held, s.mu_bounds)
-    variables = Any[VgtkCore.LeftRigidManifold6(s.poses[k]) for k in 1:K]
-    push!(variables, lv_d, focus_block(focus(s)),
-          ApertureVar(aperture_radius(s)), mv, vv, lv)
+    mv = MaterialVar(θ.mat, θ.surface, _board(f, θ); height = NH, inplane, f.channel, fixed = material_held, f.mu_bounds)
+    variables = Any[VgtkCore.LeftRigidManifold6(θ.poses[k]) for k in 1:K]
+    push!(variables, lv_d, focus_block(focus(θ)),
+          ApertureVar(aperture_radius(θ)), mv, vv, lv)
     i_d, i_f, i_r, i_m, i_v, i_l = (K + 1):(K + 6)
-    blocks = Any[PerViewResidual{N}(k, SVector(k, i_d, i_f, i_r, i_m, i_v, i_l), s) for k in 1:K]
-    _add_focus_smoothness!(blocks, i_f, N, s.focus_smoothness)
+    blocks = Any[PerViewResidual{N}(k, SVector(k, i_d, i_f, i_r, i_m, i_v, i_l), f, θ) for k in 1:K]
+    _add_focus_smoothness!(blocks, i_f, N, f.focus_smoothness)
     idx = (; poses = 1:K, distortion = i_d, focus = i_f, aperture = i_r, material = i_m, vignetting = i_v, lighting = i_l)
     free = trues(length(variables))
-    last(lens_free(geometric(s); fixed = lens_held)) && (free[i_d] = false)      # a fixed model: no lens columns
+    last(lens_free(geometric(θ); fixed = lens_held)) && (free[i_d] = false)      # a fixed model: no lens columns
     _free_mask!(free, idx, blocks_held; lens_key = :distortion, lens_idx = i_d)
-    return VgtkCore.LmProblem(variables, blocks; fixed = findall(!, free), damping = LM_DAMPING), (; idx..., free)
+    return CalibrationBundle(variables, blocks, free, vars -> _extract_variables(f, θ, vars, idx)), (; idx..., free)
 end
 
 """
-    extract_variables(s, vars, idx) -> (camera, poses, mat, surface, light)
+    CalibrationBundle(variables, blocks, free, decode)
 
-The camera, the poses, the material, the surface and the lighting encoded in a variable vector (non-mutating; used by `read_back!`
-and tracing).
+A calibration LM's problem — `_build_problem`'s (per view) and `_build_problem_grid`'s (per tile): its NLLSsolver variables (the poses,
+the lens or the grid's patches, focus, aperture, material, vignetting, lighting), its residual blocks (a view's or a tile's, the
+smoothness rows), the free mask `free` over the variables (a held block: NLLSsolver's unfixed mask) and `decode`, the route's reading
+of a variable vector into the parameters it encodes (`vars -> (camera, poses, mat, surface, light)`). A bundle of
+VisualGeometryToolkitCore's block contract (`block_structure`, `fixed_variables`, plain least squares, no residual summary; its
+`block_result` assembles the estimate: `u` the NamedTuple `(; camera, poses, mat, surface, light)` the solved variables encode, the
+LM's termination record, stats and metadata as they are), solved by `init(RefineProblem(bundle, bundle.variables), LevenbergMarquardt(; damping);
+stops, callback)` and `solve!` (`_solve_bundle!`). `solver` holds the two vectors the solve evaluates the blocks at (NLLSsolver's
+`variables` and `varnext`, as VisualGeometryToolkitCore's `prepare_evaluation!` names them; empty before a solve), where its batched
+requests find their variables (`_with_registered`).
 """
-function extract_variables(s::CalibrationState, vars::Vector, idx)
-    lens_new = VgtkCore.with_model(geometric(s), VgtkCore.model(vars[idx.distortion]::_LensBlock))
+struct CalibrationBundle{D} <: VgtkCore.AbstractBlockProblem
+    variables::Vector{Any}
+    blocks::Vector{Any}
+    free::BitVector
+    decode::D
+    solver::Base.RefValue{Any}
+end
+CalibrationBundle(variables, blocks, free, decode) = CalibrationBundle(variables, blocks, free, decode, Ref{Any}((; variables = Any[], varnext = Any[])))
+VgtkCore.prepare_evaluation!(b::CalibrationBundle, variables, varnext) = (b.solver[] = (; variables, varnext); nothing)
+VgtkCore.block_structure(b::CalibrationBundle, _u0) = (b.variables, b.blocks, nothing)
+VgtkCore.fixed_variables(b::CalibrationBundle) = findall(!, b.free)
+VgtkCore.default_optimization_strategy(::CalibrationBundle) = nothing    # plain least squares: the rows are whitened at the data
+VgtkCore.residual_summary(::CalibrationBundle) = nothing                 # the result reads no row: nothing swept at the solution
+# the estimate the solved variables encode (`decode`: copied out of the cache's vector, which the next solve overwrites)
+function VgtkCore.block_result(b::CalibrationBundle, _u0, r::VgtkCore.FitResult, _summary)
+    camera, poses, mat, surface, light = b.decode(r.u)
+    return VgtkCore.FitResult((; camera, poses, mat, surface, light), r.retcode, r.stop_rule, r.stats, r.rms, r.n, r.metadata;
+                              r.resid, r.original)
+end
+
+"""
+    _solve_bundle!(f, θ, bundle, idx; stops, damping, callback) -> FitResult
+
+The calibration LM of `bundle` on the data `f` at the parameters `θ` (`idx` its indices): VisualGeometryToolkitCore's
+LevenbergMarquardt at the optimizer's `damping` under `stops` (`_lm_stops`: their residual resolution the data's), the solve with
+the bundle registered (`_with_registered`, the solver's variables `bundle.solver`), its estimate (`u`, the bundle's `block_result`)
+written into `θ` (`_read_back!`). The result is the LM's: its termination record, `stats.nsteps` the accepted iterations,
+`metadata.objective` ‖r‖² at the solution.
+"""
+function _solve_bundle!(f::CalibrationData, θ::CalibrationParameters, bundle::CalibrationBundle, idx; stops::VgtkCore.LmStops,
+                        damping::VgtkCore.LmDamping, callback = nothing)
+    c = VgtkCore.init(VgtkCore.RefineProblem(bundle, bundle.variables), VgtkCore.LevenbergMarquardt(; damping); stops = _lm_stops(f, stops), callback)
+    r = _with_registered(() -> VgtkCore.solve!(c), f, θ, bundle, idx; vectors = bundle.solver)
+    _read_back!(θ, r.u)
+    return r
+end
+"""The residual blocks of `b` in the order the LM visits them — NLLSsolver's: by type, in the order of the blocks' `Union` (the problem
+VisualGeometryToolkitCore builds holds them in a repository of that union), then as added."""
+function _visit_order(b::CalibrationBundle)
+    U = Union{unique(typeof.(b.blocks))...}
+    return Any[c for T in _union_types(U) for c in b.blocks if typeof(c) === T]
+end
+_union_types(U::Union) = (_union_types(U.a)..., _union_types(U.b)...)
+_union_types(T::Type) = (T,)
+"""The variable vectors a request's variables are located in (`_locate_vars`): a bundle's own, or the solve's variables and trial
+(NLLSsolver's `variables`, `varnext`: `bundle.solver`, as `prepare_evaluation!` last named them)."""
+_trial_vectors(b::CalibrationBundle) = (b.variables,)
+_trial_vectors(r::Base.RefValue{Any}) = _trial_vectors(r[])
+_trial_vectors(p) = (p.variables, p.varnext)
+
+"""
+    _extract_variables(f, θ, vars, idx) -> (camera, poses, mat, surface, light)
+
+The camera, the poses, the material, the surface and the lighting encoded in a per-view variable vector (non-mutating): the bundle's
+`decode` (its `block_result`) and the per-iteration callback's.
+"""
+function _extract_variables(f::CalibrationData, θ::CalibrationParameters, vars::Vector, idx)
+    lens_new = VgtkCore.with_model(geometric(θ), VgtkCore.model(vars[idx.distortion]::_LensBlock))
     mv = vars[idx.material]::MaterialVar
     camera = RadiometricCameraModel(lens_new, VgtkCore.model(vars[idx.focus]::_FocusBlock), (vars[idx.aperture]::ApertureVar).r,
                                     VgtkCore.model(vars[idx.vignetting]::VgtkCore.LinearSubspaceManifold))
-    poses = [VgtkCore.model(vars[k]::_PoseBlock) for k in idx.poses]
+    poses = [VgtkCore.model(vars[k]::VgtkCore.LeftRigidManifold6{Float64}) for k in idx.poses]
     return camera, poses, mv.mat, mv.surface, (vars[idx.lighting]::LightingVar).light
 end
 
-"""`read_back!(s, problem, idx, extract = extract_variables)`: write the optimised variables of `problem` back into the state, read
-through the route's `extract` (`extract_variables` per view, `extract_variables_grid` per tile): the one read-back of both LMs."""
-function read_back!(s::CalibrationState, problem, idx, extract = extract_variables)
-    camera, poses, mat, surface, light = extract(s, problem.variables, idx)
-    s.camera = camera; s.poses .= poses
-    s.mat = mat; s.light = light
-    set_surface!(s, surface)
-    return s
+"""`_read_back!(θ, u)`: write an LM's estimate `u` (its result's, `(; camera, poses, mat, surface, light)`: the bundle's
+`block_result`) into the parameters: the one read-back of both LMs."""
+function _read_back!(θ::CalibrationParameters, u::NamedTuple)
+    θ.camera = u.camera; θ.poses .= u.poses
+    θ.mat = u.mat; θ.light = u.light
+    set_surface!(θ, u.surface)
+    return θ
 end
 
 """
-    Θ̄_snapshot(s; camera = s.camera, poses = s.poses, mat = s.mat, surface = board_surface(s), light = s.light) -> NamedTuple
+    Θ̄_snapshot(f, θ; camera = θ.camera, poses = θ.poses, mat = θ.mat, surface = board_surface(θ), light = θ.light) -> NamedTuple
 
 Everything needed to re-render the state later (`camera, poses, mat, surface, light`).
 """
-Θ̄_snapshot(s::CalibrationState; camera = s.camera, poses = s.poses, mat = s.mat, surface = s.board.state, light = s.light) =
+Θ̄_snapshot(f::CalibrationData, θ::CalibrationParameters; camera = θ.camera, poses = θ.poses, mat = θ.mat, surface = θ.surface, light = θ.light) =
     (; camera, poses = copy(poses), mat, surface, light)
 
 
 """
     _free_mask!(free, idx, fixed; lens_key, lens_idx) -> free
 
-Clears in the free mask `free` every block `fixed` names (`build_problem`'s and `build_problem_grid`'s one mask): `:poses`, the lens
+Clears in the free mask `free` every block `fixed` names (`_build_problem`'s and `_build_problem_grid`'s one mask): `:poses`, the lens
 blocks `lens_idx` under `lens_key` (`:distortion` per view, `:grid` per tile), `:focus`, `:aperture`, `:material`, `:vignetting` and
 `:lighting`; another name is an `ArgumentError`.
 """
@@ -783,106 +849,70 @@ function _free_mask!(free::AbstractVector{Bool}, idx, fixed; lens_key::Symbol, l
 end
 
 """
-    _lm_callback(s, idx, extract; trace, trace_meta, iter_callback, verbose, lm_log) -> callback
+    _lm_callback(f, θ, idx, extract; trace, trace_meta, callback, verbose) -> callback
 
-The per-iteration callback of a calibration LM (`run_lm!`'s and `run_lm_grid!`'s one): with a `trace` or an `iter_callback`, after
-every iteration the current best variables (`varnext` once allocated, else `variables`) read through `extract(s, vars, idx)` (the
-route's `extract_variables` / `extract_variables_grid`) into `(camera, poses, mat, surface, light)`, a snapshot pushed to `trace`
-(`trace_meta` merged, `phase = :lm`) and `iter_callback(it, cost, camera, poses, mat, surface, light)` called; else NLLSsolver's
-print-out (`verbose`) or null callback. Either way wrapped by `_lm_log` (the file `lm_log`, `lm.log`; empty: none).
+The per-iteration callback of a calibration LM (`_lm_views!`'s and `_lm_tiles!`'s one; VisualGeometryToolkitCore's `callback = state ->
+Bool` of its LevenbergMarquardt, `state` an `LmIterationState`): with a `trace` or a `callback`, after every iteration the
+iterate's variables (`state.u`) read through `extract(s, vars, idx)` (the route's `_extract_variables` / `_extract_variables_grid`)
+into `(camera, poses, mat, surface, light)`, a snapshot pushed to `trace` (`trace_meta` merged, `phase = :lm`) and `callback` called
+with Core's state of the iteration, its `u` the decoded estimate `(; camera, poses, mat, surface, light)` (the one callback contract:
+Core's, the estimate RC's), its return stopping the solve; else a print-out line per iteration (`verbose`, `_lm_print`) or none
+(`nothing`).
 """
-function _lm_callback(s::CalibrationState, idx, extract; trace = nothing, trace_meta = (;), iter_callback = nothing, verbose::Bool = false,
-                      lm_log::AbstractString = "")
-    cb = if trace !== nothing || iter_callback !== nothing
-        it = Ref(0)
-        function (cost, problem_, data, iterdata)
-            vars = length(problem_.varnext) == length(problem_.variables) ? problem_.varnext : problem_.variables
-            camera, poses, mat, surface, light = extract(s, vars, idx)
-            it[] += 1
-            trace !== nothing && push!(trace, (; trace_meta..., phase = :lm, cost = Float64(cost), time = time(),
-                                               snap = Θ̄_snapshot(s; camera, poses, mat, surface, light)))
-            iter_callback !== nothing && iter_callback(it[], Float64(cost), camera, poses, mat, surface, light)
-            return cost, 0
-        end
-    else
-        verbose ? NLLSsolver.printoutcallback : NLLSsolver.nullcallback
+function _lm_callback(f::CalibrationData, θ::CalibrationParameters, idx, extract; trace = nothing, trace_meta = (;), callback = nothing, verbose::Bool = false)
+    trace === nothing && callback === nothing && return verbose ? _lm_print : nothing
+    return function (state)
+        camera, poses, mat, surface, light = extract(f, θ, state.u, idx)
+        trace !== nothing && push!(trace, (; trace_meta..., phase = :lm, cost = state.cost, time = time(),
+                                           snap = Θ̄_snapshot(f, θ; camera, poses, mat, surface, light)))
+        callback === nothing && return false
+        return callback(VgtkCore.LmIterationState(state.iteration, state.cost, state.best_cost, (; camera, poses, mat, surface, light),
+                                                  state.damping, state.linear_solves, state.scaling, state.trial_ready, state.elapsed))::Bool
     end
-    return _lm_log(cb, get(trace_meta, :ϕ², NaN), lm_log)
 end
 
 """
-    run_lm!(s; maxiters = 10, maxtime = 7200.0, fixed = (), height_degree = 0, inplane = false, kwargs...) -> (; code, rule, iterations, cost)
+    _lm_views!(f, θ; stops, damping, fixed = (), height_degree = 0, inplane = false, kwargs...) -> FitResult
 
 Levenberg–Marquardt over all parameter blocks but those `fixed` names (of `(:poses, :distortion, :focus, :aperture, :material,
 :vignetting, :lighting)`), the surface parameters it names (`:height`, `:inplane`) and the lens block's parameters `fixed` names by
 Core's parameter names (`lens_free`; default none: every parameter but the skew is free; `:aspect` ties the focal lengths): one
-holding keyword (`build_problem`, with the model's structure `height_degree` and `inplane`). `iter_callback(it, cost, camera, poses,
-mat, surface, light)` sees the current best variables after every iteration and `trace` collects the per-iteration snapshots
-(`_lm_callback`, as `run_lm_grid!`); with a file `lm_log` (`lm.log`) a line per iteration is appended to it (`_lm_log`). The solve is VisualGeometryToolkitCore's one LM, `lmsolve_chart!` on `build_problem`'s
-`LmProblem` under `LmStops` (`_lm_stops`: Levenberg's λ·I, `LM_DAMPING`) — the RELATIVE cost decrease `reldcost` (its `ftol`), the
-relative step test `xtol_rel` (`[lm] xtol_rel`) and the absolute step max-norm `xtol` (Core's of record by default); no absolute cost decrease test — the cost is in the photographs' squared units, dimensionless when the rows
+holding keyword (`_build_problem`, with the model's structure `height_degree` and `inplane`). `callback(state)` (Core's contract,
+`state.u` the iterate's decoded estimate `(; camera, poses, mat, surface, light)`) sees every iteration and `trace` collects the
+per-iteration snapshots (`_lm_callback`, as `_lm_tiles!`). The solve is VisualGeometryToolkitCore's one LM, its `LevenbergMarquardt` on `_build_problem`'s
+`CalibrationBundle` (`_solve_bundle!`) at the optimizer's `damping` under the solve's `stops` (Core's `LmStops`, their residual resolution the state's: `_lm_stops`) — the RELATIVE cost decrease `ftol`, the
+relative step test `xtol_rel` and the absolute step max-norm `xtol`; no absolute cost decrease test — the cost is in the photographs' squared units, dimensionless when the rows
 are whitened (a two-view 32 × 32 fixture starts at ≈ 2e-4), so an absolute threshold of 1e-12 stopped the solver with the aperture, μ and the lighting still drifting together
-along a flat direction. Returns VisualGeometryToolkitCore's termination record (`code`, a `ReturnCode`: `Success` at a tolerance stop — converged by definition
-— or at a stationary point after the rejection cap; `rule`, a `StopRule`; `iterations`; `cost`, ‖r‖² at the solution).
+along a flat direction. Returns the LM's `FitResult` (`retcode`, a `ReturnCode`: `Success` at a tolerance stop — converged by definition
+— or at a stationary point after the rejection cap; `stop_rule`, a `StopRule`; `stats.nsteps`; `metadata.objective`, ‖r‖² at the solution).
 """
-function run_lm!(s::CalibrationState; maxiters::Integer = 10, maxtime::Real = 7200.0, fixed = (),
-                 reldcost = LMOptions().ftol, xtol_rel = LMOptions().xtol_rel, xtol = CORE_LM_XTOL, verbose::Bool = false,
-                 trace = nothing, trace_meta = (;), iter_callback = nothing, height_degree::Integer = 0, inplane::Bool = false,
-                 lm_log::AbstractString = "")
-    problem, idx = build_problem(s; fixed, height_degree, inplane)
-    callback = _lm_callback(s, idx, extract_variables; trace, trace_meta, iter_callback, verbose, lm_log)
-    _reset_scrubbed!(s.run)
-    result = try                                           # (Core's stall postcondition runs inside, the views still concurrent)
-        _with_registered(s, problem) do
-            VgtkCore.lmsolve_chart!(problem, _lm_stops(s, maxiters, maxtime, reldcost, xtol_rel, xtol); callback)
-        end
+function _lm_views!(f::CalibrationData, θ::CalibrationParameters; stops::VgtkCore.LmStops, damping::VgtkCore.LmDamping, fixed = (), verbose::Bool = false,
+                    trace = nothing, trace_meta = (;), callback = nothing, height_degree::Integer = 0, inplane::Bool = false)
+    bundle, idx = _build_problem(f, θ; fixed, height_degree, inplane)
+    callback = _lm_callback(f, θ, idx, _extract_variables; trace, trace_meta, callback, verbose)
+    _reset_scrubbed!(f.run)
+    try                                                    # (Core's stall postcondition runs inside, the views still concurrent)
+        return _solve_bundle!(f, θ, bundle, idx; stops, damping, callback)
     finally
-        _report_scrubbed(s.run, "run_lm!")
+        _report_scrubbed(f.run, "_lm_views!")
     end
-    read_back!(s, problem, idx)
-    return result
 end
 
-"""
-    LM_DAMPING
-
-The damping of every LM of RC (the per-view and the per-tile grid refinements, the closed-form blocks' joint LM): Levenberg's λ·I
-(VisualGeometryToolkitCore's `LevenbergDamping`), not VisualGeometryToolkitCore's default λ·DᵀD: measured on RC's refinements
-(VisualGeometryToolkitCore's `LmDamping`), λ·I converged on the origins of the then non-central lens where λ·DᵀD stalled at 1.2e-8 of its start cost, and reaches
-a slightly lower cost 1.6–1.8× faster on the Tamron and grid cases; λ·DᵀD wins only on the fisheye bc5. One value, no option.
-"""
-const LM_DAMPING = VgtkCore.LevenbergDamping()
-"""The absolute step tolerance of every LM of RC: Core's of record (`LmStops()`'s `xtol`, NLLSsolver's dstep); no `[lm]` key."""
+"""The absolute step tolerance of every LM of RC: Core's of record (`LmStops()`'s `xtol`, NLLSsolver's dstep); no `[levenberg_marquardt.stops]` key."""
 const CORE_LM_XTOL = VgtkCore.LmStops().xtol
-"""The stop settings of the calibration LM of the state `s` (VisualGeometryToolkitCore's `LmStops`, the one owner of the LM's knobs):
-the iteration cap, the wall-clock cap `maxtime` (s), the relative cost tolerance, the relative step tolerance `xtol_rel` and the
-absolute one `xtol` (Core's of record, `CORE_LM_XTOL`, unless a caller states it); the stationarity tolerance
-Core's of record; the residual norm the data resolve, the photographs' RAW quantisation in the cost's norm, never the noise level
-(`lm_abstol`)."""
-_lm_stops(s, maxiters, maxtime, reldcost, xtol_rel, xtol = CORE_LM_XTOL) =
-    VgtkCore.LmStops(; max_iter = maxiters, ftol = reldcost, xtol, xtol_rel, max_time = Float64(maxtime), damping = LM_DAMPING,
-                     residual_resolution = lm_abstol(s))
-"""
-    _lm_log(cb, ϕ², path) -> callback
-
-With a `path` (`lm.log`, the LMs' `lm_log` keyword; empty: `cb` itself) `cb` followed by a per-iteration line (tab-separated) appended
-to that file: iteration, cost, rel-RMS (√(2 cost / ϕ²)), the best cost before the iteration, λ after its update, the linear solves of
-the iteration (1 = accepted at once; each further solve is a rejected step that raised λ), and the DᵀD scaling's min / max / number
-of entries at its floor (1e-8 × max).
-"""
-function _lm_log(cb, ϕ², path::AbstractString)
-    isempty(path) && return cb
-    prev = Ref(0)
-    return function (cost, problem, data, iterdata)
-        out = cb(cost, problem, data, iterdata)
-        nsolves = data.solves.count
-        sc = hasproperty(iterdata, :scaling) ? iterdata.scaling : nothing
-        open(path, "a") do io
-            println(io, join((data.iternum, Float64(cost), sqrt(2 * Float64(cost) / ϕ²), data.bestcost, iterdata.lambda, nsolves - prev[],
-                              sc === nothing ? "" : minimum(sc), sc === nothing ? "" : maximum(sc),
-                              sc === nothing ? "" : count(<=(1e-8 * maximum(sc) * (1 + 1e-12)), sc), time()), '\t'))
-        end
-        prev[] = nsolves
-        return out
-    end
+"""The solve's stop settings `stops` (VisualGeometryToolkitCore's `LmStops`) of the calibration LM on the data `f`: as given, their
+residual resolution the norm the data resolve — the photographs' RAW quantisation in the cost's norm, never the noise level
+(`lm_abstol`), a fact of the data."""
+_lm_stops(f::CalibrationData, stops::VgtkCore.LmStops) =
+    VgtkCore.LmStops(; stops.max_iter, stops.ftol, stops.xtol, stops.xtol_rel, stops.stationarity_tol, stops.max_time,
+                     residual_resolution = lm_abstol(f))
+"""The stops of one LM chunk of a refinement: `stops` with its iteration cap `n` and its wall-clock cap `max_time` (s), the others kept."""
+_chunk_stops(stops::VgtkCore.LmStops, n::Integer, max_time::Real) =
+    VgtkCore.LmStops(; max_iter = n, stops.ftol, stops.xtol, stops.xtol_rel, stops.stationarity_tol, max_time = Float64(max_time),
+                     stops.residual_resolution)
+"""A calibration LM's print-out line per iteration (`_lm_callback` with `verbose`): the iteration, the cost, the best cost before it, λ
+and the time since the solve started (its `LmIterationState`)."""
+function _lm_print(state)
+    @printf("iter %4d: cost %.6e (best %.6e), λ %.3e, %.1f s\n", state.iteration, state.cost, state.best_cost, state.damping, state.elapsed)
+    return false
 end

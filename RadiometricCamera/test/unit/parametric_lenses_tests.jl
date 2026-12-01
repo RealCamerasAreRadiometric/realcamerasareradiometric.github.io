@@ -2,9 +2,9 @@
 # 14-coefficient model with tilt and of a random fisheye model), Core's pixel cameras over them, AD through the inverses, and the per-view
 # LM with an 18-coordinate lens block (Jacobian vs finite differences, the GPU path in gpu_tests.jl).
 @testitem "Kannala–Brandt / 14-coefficient lenses (cv2, parametric LM)" setup = [RCFixtures] begin
-    using RadiometricCamera: build_problem, compute_mask, cost, Focus, FocusSpline, in_domain, lens_type_name, load_lens,
+    using RadiometricCamera: _build_problem, compute_mask, cost, Focus, FocusSpline, in_domain, lens_type_name, load_lens,
                              load_model, load_parametric_lens, Material, PerViewResidual, TexturedTarget, render_view,
-                             RenderSettings, run_lm!, save_lens, sphere_radius, View, chief_ray, 𝔟
+                             RenderSettings, _lm_views!, save_lens, sphere_radius, View, chief_ray
     using StaticArrays, LinearAlgebra, Statistics, ForwardDiff
     using VisualGeometryToolkitCore: exp_so3
     using VisualRadiometryToolkitCore: TensorProductVignetting, with_control_points
@@ -91,7 +91,7 @@
     # the per-view parametric route with an 18-coordinate lens block (Core's ParameterManifold of the pixel camera, the skew fixed): layout,
     # Jacobian vs finite differences of the block's own update, a few LM steps
     tex = fixture_board()
-    board = TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], tex; facing = [0.0, 0.0, 1.5])
+    board = RadiometricCamera.with_facing(TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], tex), [0.0, 0.0, 1.5])
     lens_t = _cv14(SVector(1.288, 1.288, 0.01, -0.02, -0.05, 0.01, 1e-3, -2e-3, 0.0, 0.02, 0.0, 0.0, 1e-3, 0.0, -1e-3, 0.0, 0.01, -0.005), 24, 24)
     tps_t = FocusSpline(VgtkCore.grid_nodes(3, VgtkCore.Rect(0, 0, 24, 24))); focus_t = Focus(tps_t, [1 / (1.5 + 0.1 * sin(3i)) for i in 1:9])
     poses = [VgtkCore.EuclideanMap(SMatrix{3, 3}(exp_so3(SVector(π, 0.0, 0.0)) * exp_so3(SVector(0.15 * cos(k), 0.12 * sin(k), 0.1 * k))), SVector{3}(SVector(0.3 * cos(k), 0.3 * sin(k), 1.4 + 0.1 * k)); check = false) for k in 1:2]
@@ -99,7 +99,7 @@
     vig_t = RC.gauge_center_value(let v = TensorProductVignetting((4, 4), VgtkCore.Rect(0, 0, 24, 24); degree = 2); gr = range(-0.5, 0.5, length = 4); with_control_points(v, [1.0 - 0.4 * (gr[i]^2 + gr[j]^2) for i in 1:4, j in 1:4]) end)
     camera_t = RadiometricCameraModel(lens_t, focus_t, 0.0386, vig_t)
     @test has_lens(View(poses[1], camera_t).geometric, typeof(VgtkIO.opencv_lens(zeros(14))))     # the kernels' view keeps the 14-coefficient lens
-    b = 𝔟(board); r_SH = sphere_radius(b, [p.t for p in poses])
+    b = VgtkCore.centroid(board); r_SH = sphere_radius(b, [p.t for p in poses])
     a_t = zeros(3, 9); a_t[:, 1] .= (2.0, 1.9, 1.8); a_t[:, 3] .= (0.4, 0.3, 0.2)
     light_t = EnvironmentLight(SphericalHarmonicMap(a_t, 2), b, r_SH)
     mat_t = Material(; roughness_ink = 0.12, roughness_paper = 0.35, refractive_index_ink = 1.65, refractive_index_paper = 1.33, diffuse_weight = 0.4)
@@ -107,14 +107,14 @@
     masks = [compute_mask(camera_t, p, board, st; δ = 0.02, backend = RadiometricCamera.KernelAbstractions.CPU()) for p in poses]
     @test all(count(m) > 100 for m in masks)
     targets = [render_view(k, camera_t, poses[k], mat_t, light_t, board, st, masks[k]) for k in 1:2]
-    s = CalibrationState(board, st, camera_t, poses, mat_t, light_t, targets; masks)
-    prob, idx = build_problem(s)
+    s = calibration_problem(board, st, camera_t, poses, mat_t, light_t, targets; masks)
+    prob, idx = _build_problem(s.f, s.u0)
     dv = prob.variables[idx.distortion]
     @test dv isa VgtkCore.SubsetManifold && Int(RC.NLLSsolver.nvars(dv)) == 18 && free_names(dv) == filter(!=(:skew), VgtkCore.parameter_names(VgtkCore.model(lens_t)))
-    @test_throws ArgumentError build_problem(s; fixed = (:k7,))
+    @test_throws ArgumentError _build_problem(s.f, s.u0; fixed = (:k7,))
     lay = RC._jacobian_layout(RC.static(127), 9, 4, 15, 16, 9, 18)                 # 15 free vignetting directions of 16 nodes (the hard pin)
     @test lay.off_d == 6 && lay.off_f == 24 && lay.off_m == 28 && lay.off_r == 36 && lay.P == 37 && lay.ncol == 6 + 18 + 9 + 1 + 9 + 15 + 27
-    res = get(prob.problem.costs, PerViewResidual{9})[1]
+    res = filter(c -> c isa PerViewResidual{9}, prob.blocks)[1]
     vars = RC.NLLSsolver.getvars(res, prob.variables)
     r0 = RC.NLLSsolver.computeresidual(res, vars...)
     @test maximum(abs, r0) < 1e-12
@@ -142,7 +142,7 @@
     end
     # a restricted block and the aspect held (`:aspect` in `fixed`: f_x and f_y move together at their ratio); a few LM iterations from a perturbed lens
     # lower the cost
-    probm, _ = build_problem(s; fixed = (:cx, :cy, :tx, :ty, :k3, :d, :p, :sx, :sy, :aspect))
+    probm, _ = _build_problem(s.f, s.u0; fixed = (:cx, :cy, :tx, :ty, :k3, :d, :p, :sx, :sy, :aspect))
     dm = probm.variables[idx.distortion]; @test free_names(dm) == (:f, :k1, :k2) && Int(RC.NLLSsolver.nvars(dm)) == 3
     l0, l1 = pinhole_θ(block_camera(dm, lens_t)), pinhole_θ(block_camera(RC.NLLSsolver.update(dm, [1e-3, 0.0, 0.0]), lens_t))
     @test l1[1] ≈ l0[1] * exp(1e-3) && l1[2] / l1[1] ≈ l0[2] / l0[1] && l1[3] == l0[3]
@@ -150,13 +150,13 @@
     # (:tx, :ty) first, so the fifth coordinate is no longer k1 (a tilt start the restricted block (:f, :aspect, :k1) cannot undo)
     ik1 = 4 + findfirst(==(:k1), VgtkCore.parameter_names(VgtkCore.lens(lens_t)))
     lens_start = camera_of(VgtkIO.opencv_lens(zeros(14)), _θd(lens_t) + SVector{18}(ntuple(i -> i <= 2 ? 0.48 : i == ik1 ? 0.03 : 0.0, 18)), 24, 24)
-    s2 = CalibrationState(board, st, RadiometricCameraModel(lens_start, focus_t, 0.0386, vig_t), poses, mat_t, light_t, targets; masks)
-    c0 = cost(s2)[1]
+    s2 = calibration_problem(board, st, RadiometricCameraModel(lens_start, focus_t, 0.0386, vig_t), poses, mat_t, light_t, targets; masks)
+    c0 = cost(s2.f, s2.u0)[1]
     its = Int[]
-    result = run_lm!(s2; maxiters = 4, fixed = (:poses, :focus, :aperture, :material, :vignetting, :lighting,
-                             :cx, :cy, :tx, :ty, :k2, :k3, :d, :p, :sx, :sy), iter_callback = (it, c, camera, poses, mat, surface, light) -> push!(its, it))
-    @test result.cost / 2 < 0.05 * c0 && length(its) >= 1 && has_lens(RC.geometric(s2), typeof(VgtkIO.opencv_lens(zeros(14))))
-    @test abs(pinhole_θ(RC.geometric(s2))[1] - pinhole_θ(lens_t)[1]) < 0.24
+    result = _lm_views!(s2.f, s2.u0; stops = RC._calibration_stops(; max_iter = 4), damping = VgtkCore.LevenbergDamping(), fixed = (:poses, :focus, :aperture, :material, :vignetting, :lighting,
+                             :cx, :cy, :tx, :ty, :k2, :k3, :d, :p, :sx, :sy), callback = state -> (push!(its, state.iteration); false))
+    @test result.metadata.objective / 2 < 0.05 * c0 && length(its) >= 1 && has_lens(RC.geometric(s2.u0), typeof(VgtkIO.opencv_lens(zeros(14))))
+    @test abs(pinhole_θ(RC.geometric(s2.u0))[1] - pinhole_θ(lens_t)[1]) < 0.24
 
     # Kannala–Brandt on Core's `KannalaBrandt(k…)` (Task 2 of the VisualGeometryToolkitCore port, fix round 1): equivalence against the
     # deleted RC body (fixed 10-step Newton from θ = θ_d), copied here verbatim as the reference. Tolerances fixed before the run, from
@@ -246,7 +246,7 @@
         out = [[(𝐩, X) for (𝐩, X) in fk if keep(𝐩, X, poses[k][1], poses[k][2])] for (k, fk) in enumerate(feats)]
         return out, sum(length, feats; init = 0) - sum(length, out; init = 0)
     end
-    # The detections as one vector of correspondences `X => 𝐩` per view: the `views` of VisualGeometryToolkitEstimation's refine_camera_and_poses.
+    # The detections as one vector of correspondences `X => 𝐩` per view: the correspondences of VisualGeometryToolkitEstimation's CameraPosesProblem.
     views_in_pixels(feats) = [[SVector{3, Float64}(X) => SVector{2, Float64}(𝐩) for (𝐩, X) in fk] for fk in feats]
     end
     using Random: MersenneTwister
@@ -439,7 +439,7 @@
         fwd_r = [classify_forward(l) for l in rs]
         @test mergewith(+, first.(fwd_r)...) == Dict(:both_finite => 37540, :nan_behind => 270976, :nan_past_fold => 52732)
         @test maximum(last, vcat(fwd, fwd_r)) < 1e-12
-        # The experiments' joint LM (VisualGeometryToolkitEstimation's refine_camera_and_poses, on the views of lens_tools.jl's
+        # The experiments' joint LM (Core's LevenbergMarquardt on VisualGeometryToolkitEstimation's CameraPosesProblem, on the views of lens_tools.jl's
         # views_in_pixels) is given only the detections with a ray and a finite projection under the view's pose (imaged_features), so its
         # reprojection residual stays finite; it refuses a point the guess does not image: one imaged detection, one past the fold, one behind
         X_in = SVector(0.05, -0.04, 1.0); X_fold = SVector(0.6, 0.5, 1.0); X_back = SVector(0.1, 0.1, -1.0)
@@ -450,7 +450,8 @@
         cam_t = VgtkCore.model(lf); P_t = VgtkCore.EuclideanMap(poses_t[1]...; check = false)
         rows(fs) = [VgtkCore.reprojection_error(cam_t, P_t, first(c), last(c)) for c in only(LensToolsTest.views_in_pixels(fs))]
         @test any(r -> any(isnan, r), rows(feats_t)) && all(r -> all(isfinite, r), rows(kept))
-        @test_throws ArgumentError VgtkEstimation.refine_camera_and_poses(cam_t, [P_t], LensToolsTest.views_in_pixels(feats_t); free = ())
+        @test_throws ArgumentError VgtkCore.solve(VgtkCore.RefineProblem(VgtkEstimation.CameraPosesProblem(LensToolsTest.views_in_pixels(feats_t)), (; camera = cam_t, poses = [P_t])),
+                                                  VgtkCore.LevenbergMarquardt())
         # Float32 (the GPU precision): through the same Core chain
         l32 = VgtkCore.convert_eltype(Float32, l14)
         @test chief_ray(l32, SVector{2, Float32}(972.0, 252.0)) isa SVector{3, Float32} &&
