@@ -17,7 +17,7 @@ A patch: the package's code is unchanged. Two tests failed in a registry install
 - The no-configuring-constant item's stale-entry check counted the allow-list entries of the experiments' drivers, which
   an installed package does not have. That check now runs in the repository only, where the experiments are scanned.
 
-## 0.4.0 (unreleased; breaking)
+## 0.4.0 (breaking)
 
 - **Calling conventions with no exemption** (audit6; `.argorder_allow` deleted, Core's `argorder_check.jl` gates with no
   allow-list): `draws([T = Float64,] sampler, h_or_key, i)`, the type leading (was after the sampler), and

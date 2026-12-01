@@ -117,8 +117,8 @@ array = { from = "cases", select_env = "CHROME_CASES" }
 [[stage]]
 name = "texture_recovery"
 what = "the texture sheet's photographs, poses, page solve per fold of the split, scores, comparison and summary.md per set (fig:texture-learned); its camera is radiometric_refinement's texcal case"
-time = "03:00:00"         # per fold (5, [folds]) the decode and sample (minutes) and the page solve 138–156 s on a B200 (cvpr-eff 2026-11-13); the poses, evaluate, compare and report minutes: ≈ 2×, with margin
-cpus_per_task = 28      # 28 × 8480M = 237 GB: the run of record 2026-11-16 OOM-killed the poses phase at 8 CPUs (68 GB, job 21643); GPU stage: the page rows and solves are KernelAbstractions kernels on the device (cvpr-eff 2026-11-13: 138-156 s on
+time = "03:00:00"         # per fold (5, [folds]) the decode and sample (minutes) and the page solve 138–156 s on a B200 (eff-benchmark 2026-11-13); the poses, evaluate, compare and report minutes: ≈ 2×, with margin
+cpus_per_task = 28      # 28 × 8480M = 237 GB: the run of record 2026-11-16 OOM-killed the poses phase at 8 CPUs (68 GB, job 21643); GPU stage: the page rows and solves are KernelAbstractions kernels on the device (eff-benchmark 2026-11-13:138-156 s on
 mem_per_cpu = "8480M"   # a B200); 8 host threads for the RAW decode, 68 GB
 after = ["radiometric_refinement"]
 sbatch = "experiments/scripts/slurm/texture_recovery.sbatch"
@@ -172,7 +172,7 @@ default = false
 [[stage]]
 name = "sampling_strategy_score"
 what = "the sampling-strategy scores: the chrome evaluation of record on the arms (and with the context), the texture experiment on each 14 mm arm and its compare, the record, the figure and the table"
-time = "04:00:00"         # the chrome detect and index once per set (minutes on a GPU), each evaluate minutes; the texture page solve per arm 138–156 s on a B200 (cvpr-eff 2026-11-13) and its poses: ≈ 2×
+time = "04:00:00"         # the chrome detect and index once per set (minutes on a GPU), each evaluate minutes; the texture page solve per arm 138–156 s on a B200 (eff-benchmark 2026-11-13) and its poses: ≈ 2×
 cpus_per_task = 28      # the memory of the texture page's host assembly (8 CPUs × 8480M ran out at the first page, the B200 server 2026-11-15; the texture launcher's
                         #   28); the threads stay 8 (sampling_strategy.sbatch: the thread count keys the refinements this stage reads)
 mem_per_cpu = "8480M"
@@ -225,7 +225,7 @@ array = { from = "cases", select_env = "VIG_CASES" }
 [[stage]]
 name = "chrome_evaluation"
 what = "every chrome set of chrome_evaluation_paper.toml: the decode (CPU), the Förstner detect (GPU), the registration through the index camera (CPU), one array task per set"
-time = "01:00:00"         # the index phase's: 18 set tasks in a 940 s span (the index grid, cvpr-eff 2026-11-13): ≈ 2× with margin
+time = "01:00:00"         # the index phase's: 18 set tasks in a 940 s span (the index grid, eff-benchmark 2026-11-13): ≈ 2× with margin
 cpus_per_task = 8       # the launch's one thread count (8, above)
 mem_per_cpu = "8480M"
 after = ["setup", "image_regions", "frontends_init"]   # the coverage records; the index camera of a Siemens set is a front end's fit
@@ -327,7 +327,7 @@ default = false
 [[stage]]
 name = "chrome_index_grid"
 what = "the chrome index stage's comparison grid: every chrome set under every scorer variant of chrome_index_grid.toml, against its baseline (a measurement; no paper asset reads it)"
-time = "02:00:00"         # the index grid: 18 set tasks in a 940 s span (cvpr-eff 2026-11-13); this job its detect phase: ≈ 2×, with margin
+time = "02:00:00"         # the index grid: 18 set tasks in a 940 s span (eff-benchmark 2026-11-13); this job its detect phase: ≈ 2×, with margin
 cpus_per_task = 8       # the index stage's 8 threads (its launcher's; the thread count keys every run, [execution] threads)
 mem_per_cpu = "8480M"
 after = ["setup"]
