@@ -101,40 +101,8 @@ calibrate(args...; kwargs...) = throw(ArgumentError(
 with_lens(args...; kwargs...) = throw(ArgumentError("with_lens is retired: a radiometric camera's geometric camera is its `geometric` — " *
                                                     "use VisualRadiometryToolkitCore's `with_geometric(camera, geometric)`"))
 
-# ---- moved names (the generic radiometric layer is VisualRadiometryToolkitCore's). The names this package uses are
-# imported from there (src/RadiometricCamera.jl) and are no longer public here; the ones it does not use are refused by name with
-# their replacement (no alias, no forwarding).
-# VisualRadiometryToolkitCore's public names are descriptive (no alias of the paper's notation since its 0.2.0): each row names what
-# to call there.
-_moved_name_refusal(name::Symbol, replacement::AbstractString) = throw(ArgumentError(
-    "RadiometricCamera.$name moved to VisualRadiometryToolkitCore: $replacement"))
-# each moved name with what to call there
-const _MOVED_REPLACEMENTS = (
-        :with_geometric => "`with_geometric`", :with_focus => "`with_focus`", :with_aperture_radius => "`with_aperture_radius`",
-        :aperture_samples => "`aperture_samples`", :aperture_border => "`aperture_border`", :luma => "`luma`", :n_nodes => "`n_nodes`",
-        :ℐ_𝐮 => "`pixel_footprint`",
-        :𝔱 => "`focus_distance`",
-        :G1_ggx => "`ggx_masking`", :D_ggx => "`ggx_distribution`", :G2_ggx => "`ggx_masking_shadowing`",
-        :F_dielectric => "`fresnel_dielectric`", :D_v => "`visible_normal_density`",
-        :chief_dir => "`chief_direction`", :sample_vndf_caps => "`sample_visible_normal`", :PDF_reflect => "`reflection_pdf`",
-        :f_CT_parts => "`cook_torrance_terms`", :f_CT => "`cook_torrance`",
-        :ae_chart => "the azimuthal-equidistant chart is VisualGeometryToolkitCore's equidistant lens, `project(Lens(Equidistant()), d)`",
-        :ae_dir => "the azimuthal-equidistant chart is VisualGeometryToolkitCore's equidistant lens, `backproject(Lens(Equidistant()), ξ)`",
-        # the textured target's names this package does not use itself (the ones it uses are imported, no longer public here)
-        :posed_target => "`posed_target(target)` (under its state) or `posed_target(target, state)`", :texture_size => "`texture_size`",
-        :has_sdf => "`has_sdf`", :warping_field => "`warping_field`", :board_relief => "`board_relief`", :physical_chart => "`physical_chart`",
-        :ρ_c => "`albedo`",
-        :edge_albedo => "`edge_albedo(target, 𝐛)`: the printed edge is the target's state's (`with_edge(target, (δ, σ_print))`)")
-"""The names this package refuses by name since they moved to VisualRadiometryToolkitCore, each with what to call there (the
-stack's `MOVED_NAMES` convention: VisualGeometryToolkitCore's `check_duplication` reads `MOVED_NAMES` and counts a listed name as a
-refusal, not a definition, so its new owner's is the one definition)."""
-const MOVED_NAMES = map(first, _MOVED_REPLACEMENTS)
-for (name, replacement) in _MOVED_REPLACEMENTS
-    @eval begin
-        @doc $("Moved to VisualRadiometryToolkitCore: $replacement.")
-        $name(args...; kwargs...) = _moved_name_refusal($(QuoteNode(name)), $replacement)
-    end
-end
+# ---- moved names: the generic radiometric layer is VisualRadiometryToolkitCore's. The names this package uses are imported from
+# there (src/RadiometricCamera.jl) and are not public here; the others are not defined here (no stub, no alias, no forwarding).
 
 # ---- retired names (the board is VisualRadiometryToolkitCore's textured target, and there is no scene). The board's
 # surface parameters are the target's OWN state; the image size is the camera's; a render takes the camera, the pose and the board.

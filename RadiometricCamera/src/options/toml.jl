@@ -387,7 +387,7 @@ function pipeline_options(d::AbstractDict; set = ())
     allowed = reduce(vcat, allowed_keys(H) for H in _OPTION_HALVES)
     unknown = setdiff(collect(String, keys(d)), allowed)
     isempty(unknown) || throw(ArgumentError("unknown table(s) $(sort(unknown)); allowed tables: $(sort(allowed))"))
-    run, settings = (H(; (f => (f === :fixed ? _read_fixed(get(d, "fixed", toml_default(_TOML_DEFAULTS, "", "fixed"))) :
+    run, settings = (H(; (f => (f === :fixed ? _read_fixed(get(d, "fixed", toml_default(_RC_DEFAULTS, "", "fixed"))) :
                                 haskey(d, String(f)) ? _read_table(fieldtype(H, f), d[String(f)], String(f)) : fieldtype(H, f)())
                            for f in fieldnames(H))...) for H in _OPTION_HALVES)
     return _refuse_inapplicable(d, _check_options(run, settings)...)

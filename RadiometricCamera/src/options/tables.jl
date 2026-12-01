@@ -71,9 +71,9 @@ const RC_CONFIG_VERSIONS = VgtkCore.ConfigVersions("RadiometricCamera",
 _joint_radiometry_tag(v) = read_switch(v, "sweep.joint") ? "joint_radiometry" : "radiometry_block_descent"
 # The parsed file: the package's own defaults (`pkgdir(RadiometricCamera, "configs", "default.toml")`), read through Core's one
 # `parse_defaults`/`toml_default`, as every stack package's file is (the binding name is per-package infrastructure in Core's check_duplication).
-const _TOML_DEFAULTS = parse_defaults(normpath(joinpath(@__DIR__, "..", "..", "configs", "default.toml")); versions = RC_CONFIG_VERSIONS)
+const _RC_DEFAULTS = parse_defaults(normpath(joinpath(@__DIR__, "..", "..", "configs", "default.toml")); versions = RC_CONFIG_VERSIONS)
 """The default of the field `f` of the options table `T`: its configs/default.toml value, read as the TOML reader reads a config's."""
-_option_default(::Type{T}, f::Symbol) where {T} = (t = _table_name(T); k = toml_key(T, f); _option_from_toml(T, Val(f), toml_default(_TOML_DEFAULTS, t, k), "$t.$k"))
+_option_default(::Type{T}, f::Symbol) where {T} = (t = _table_name(T); k = toml_key(T, f); _option_from_toml(T, Val(f), toml_default(_RC_DEFAULTS, t, k), "$t.$k"))
 """The TOML table of the options table type `T` (its field of `RunOptions` or `CalibrationSettings`)."""
 _table_name(::Type{T}) where {T} = String(only(n for H in _OPTION_HALVES for n in fieldnames(H) if fieldtype(H, n) === T))
 
@@ -343,7 +343,7 @@ material, the vignetting, the board warping and the printed edge — the problem
 `[levenberg_marquardt.stops]` and the sweeps' `[sweep]` tables are the algorithm's ([`read_calibration`](@ref)). Read from TOML with the run's options by [`pipeline_options`](@ref), written by [`config_dict`](@ref).
 """
 Base.@kwdef struct CalibrationSettings
-    fixed::Vector{String} = String.(toml_default(_TOML_DEFAULTS, "", "fixed"))   # the blocks held at their start (`FIXABLE_BLOCKS`); none by default
+    fixed::Vector{String} = String.(toml_default(_RC_DEFAULTS, "", "fixed"))   # the blocks held at their start (`FIXABLE_BLOCKS`); none by default
     grid::GridOptions = GridOptions()
     focus::FocusOptions = FocusOptions()
     masks::MaskOptions = MaskOptions()
