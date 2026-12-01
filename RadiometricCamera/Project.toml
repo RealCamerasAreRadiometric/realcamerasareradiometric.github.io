@@ -40,15 +40,6 @@ VisualRadiometryToolkitIO = "c447a127-8502-41e7-ac3e-ce2a12d00bd3"
 [extensions]
 RadiometricCameraCUDAExt = "CUDA"
 
-[sources]
-# TEMPORARY: solve branch; remove when Core 0.14 etc. are registered
-VisualGeometryToolkitCore = {path = "/home/jbpritts/src/_wt-solve-core014/VisualGeometryToolkitCore"}
-VisualGeometryToolkitEstimation = {path = "/home/jbpritts/src/_wt-solve-core014/VisualGeometryToolkitEstimation"}
-VisualGeometryToolkitFeatures = {path = "/home/jbpritts/src/_wt-solve-core014/VisualGeometryToolkitFeatures"}
-VisualGeometryToolkitIO = {path = "/home/jbpritts/src/_wt-solve-core014/VisualGeometryToolkitIO"}
-VisualRadiometryToolkitCore = {path = "/home/jbpritts/src/_wt-vrtk-020/VisualRadiometryToolkitCore"}
-VisualRadiometryToolkitIO = {path = "/home/jbpritts/src/_wt-vrtk-020/VisualRadiometryToolkitIO"}
-
 [compat]
 Adapt = "4"
 Aqua = "0.8"
