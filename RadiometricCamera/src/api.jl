@@ -35,7 +35,7 @@ public CalibrationData, CalibrationParameters, flat_vignetting, center_constrain
        dataset_features, REFINE_ONLY_KEYS, split_refine_only, start_options, start_pipeline_table, check_start_options,
        bearing_px, detection_bearings, state_bearings, fpx_of, residual_vectors, board_hits, render_dump!,
        load_state_into!, save_poses, load_pipeline_metrics, RECORD_SCHEMAS, save_run_parameters, load_run_parameters,
-       save_initialization_region, measure_image_region, save_image_region, load_image_region, run_lens_coverage,
+       save_initialization_region, measure_image_region, save_image_region, load_image_region, run_lens_coverage, run_sensor,
        SENSOR_LENS_COVERAGE, GEOMETRY_IMAGES, check_geometry_image, raw_green_image, stored_initialization_region,
        save_state, load_state, save_radiometric_camera, load_radiometric_camera, save_radiometric_target,
        load_radiometric_target, initialization_region, in_initialization, selfcheck, settings_line, RAW_EXTENSIONS,

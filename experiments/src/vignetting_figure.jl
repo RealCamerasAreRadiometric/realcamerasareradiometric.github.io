@@ -111,12 +111,11 @@ vignetting_figure_product(cfg::AbstractDict, refinements = vignetting_refinement
     thin_lens_focal_px(run, W, H) -> Float64
 
 The nominal focal length of a refinement case in pixels of its `W` × `H` photographs: `camera.f_mm` of the case's run options
-(`run`, RadiometricCamera's `RunOptions`) over the pixel pitch of the run's sensor — Core's `Sensor` of the `W × H` image whose
-pitch is the sensor width `camera.sensor_mm` over `W` pixels, the sensor the refinement itself builds for these photographs and
-converts a focal length with, so no pixel size is stated here.
+(`run`, RadiometricCamera's `RunOptions`) over the pixel pitch of the run's sensor — RadiometricCamera's `run_sensor`, the sensor
+the refinement itself builds for these photographs and converts a focal length with, so no pixel size is stated here.
 """
 function thin_lens_focal_px(run::RadiometricCamera.RunOptions, W::Integer, H::Integer)
-    sensor = VgtkCore.Sensor(VgtkCore.Size2(Int(W), Int(H)), run.camera.sensor_mm * VgtkCore.mm / W)
+    sensor = RadiometricCamera.run_sensor(run, W, H)
     pitch_mm = VgtkCore.ustrip(VgtkCore.mm, VgtkCore.px * sensor.pitch.width)   # the length of one pixel along the rows
     return run.camera.f_mm / pitch_mm
 end
