@@ -2,6 +2,9 @@
 
 ## 0.4.0 (unreleased; breaking)
 
+Registered in CauRegistry, after 0.2.0 (the owner's ruling). 0.3.0 below is the separate General line (RadiometricCamera on
+VisualGeometryToolkitCore 0.13.4): it was never registered in CauRegistry, so CauRegistry goes from 0.2.0 to 0.4.0.
+
 - **Calling conventions with no exemption** (audit6; `.argorder_allow` deleted, Core's `argorder_check.jl` gates with no
   allow-list): `draws([T = Float64,] sampler, h_or_key, i)`, the type leading (was after the sampler), and
   `all_parts!(f, θ)` (was `all_parts`, in Core's RETIRED_NAMES): it fills the state's device cache when that is empty.
@@ -334,7 +337,7 @@ RadiometricCamera on VisualGeometryToolkitCore 0.14's estimation interface: ever
 ### experiments
 
 - **Changed:** on the Core 0.14 solve stack (TEMPORARY `[sources]` at the BlobBoards 0.8, LocalOptimizationDoneRight 0.8,
-  PanoramaStitching 0.12, monorepo and Visual Radiometry Toolkit port worktrees; compat RadiometricCamera 0.4). Every estimator
+  PanoramaStitching 0.11, monorepo and Visual Radiometry Toolkit port worktrees; compat RadiometricCamera 0.4). Every estimator
   call is `solve(problem, algorithm)`: the index stage's RANSAC (`Ransac` on its `GridPoseProblem`, whose sample is
   `sample_models` through `MinimalProblem` + `P3P`), its pixel refit (`LevenbergMarquardt` on `AbsolutePoseProblem`), the MAD scale
   (`MedianNormScale`), the pooled scale (`PooledScale`), the rotation-centre start's least squares (`_linear_least_squares`:
