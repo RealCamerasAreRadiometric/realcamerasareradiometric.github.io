@@ -253,6 +253,19 @@ A machine's site profile (VisualGeometryToolkitEval `configs/sites/<site>.toml`,
 results root and artifact store; an author's own copy is bound instead with `VGTK_DATA_ROOT=<data root>` (or a `data/exp_raw`
 link), and `scripts/make_artifacts.jl` packs the tiers from it.
 
+**The record `rc_supp` (the tiers of 2026-11-26) is not published yet.** Its fifteen tarballs (`configs/data_artifacts.toml`,
+`record = "rc_supp"`; bound in `Artifacts.toml` under the placeholder `ZENODO_RC_SUPP`) are packed on the author's machine and not
+yet in any artifact store. Until they are installed (or `data_root()` holds their files), these stages refuse to run, each naming
+the missing input of its config: `radiometric_refinement` detect/start/material_grid/refine of the six Sigma 14 mm cases
+(`si30_{bc5,kb,ocv14}_warped`, `ag30_{bc5,kb,ocv14}_warped`: their OpenCV starts, entry `rc_derived_20261126`, required) and the
+14 mm chrome evaluation that reads those starts; `texture_recovery` stage `bands` (its photograph, `rc_derived_20261126`); the
+board-warping session (`radiometric_refinement_board_warping`, the three Siemens-star front ends of `frontends.toml`,
+`board_warping` on `board_warping_lenses.toml`: the six `rc_raw_board_warping_*` sets and the AprilGrid starts of
+`rc_derived_supp_20261126`); `detector_bias` (`rc_synthetic_detector_bias_20261126`, `rc_targets_mitsuba_20261126`,
+`rc_derived_supp_20261126`); and `panorama_vignetting` of the 14 mm and the Tamron sweeps (their lens records,
+`rc_derived_supp_20261126`), with the panorama stitching, the supplement's panorama figure and the teaser that read them. The
+sweeps' and the diffusers' photographs are also in the published folder (`paper-data/vignetting/<lens>/{panorama,diffuser}`).
+
 
 **Inputs to re-derive after the release (the deleted rawpy decoder's).** The decoded photographs of these configs are inputs of
 record made by `scripts/py/convert_raw.py --mode fullres` (rawpy's demosaic), which is deleted: radiometric work reads the green

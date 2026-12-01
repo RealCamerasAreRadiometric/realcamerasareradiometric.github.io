@@ -182,8 +182,11 @@ end
     using .PublishedData: CATALOG, TIERS, OF_RECORD, config_inputs, files_under, data_root, probe_selection, holds
 
     root = try data_root() catch; nothing end
-    if root === nothing || !all(n -> ispath(joinpath(root, CATALOG.artifacts[n]["dir"])), filter(n -> CATALOG.artifacts[n]["required"], OF_RECORD))
-        @info "published data: data_root() does not hold the required tiers (fetch them: scripts/fetch_data.jl); its checks are skipped"
+    # the required entries whose directory data_root() lacks (a tier not installed: fetch it, scripts/fetch_data.jl)
+    absent = root === nothing ? String[] : filter(n -> CATALOG.artifacts[n]["required"] && !ispath(joinpath(root, CATALOG.artifacts[n]["dir"])), OF_RECORD)
+    if root === nothing || !isempty(absent)
+        @info "published data: data_root() does not hold the required tiers (fetch them: scripts/fetch_data.jl); its checks are skipped" root absent
+        @test_skip root !== nothing && isempty(absent)                       # recorded as skipped, never passed silently
     else
         ins = [x for x in config_inputs() if haskey(TIERS, x[3])]
         sel = probe_selection(unique(x[4] for x in ins))
