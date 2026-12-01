@@ -15,7 +15,8 @@ makedocs(;
     repo = Documenter.Remotes.GitHub("RealCamerasAreRadiometric", "realcamerasareradiometric.github.io"),
     modules = [RadiometricCamera],
     authors = "Ties Harder <TiesHarder@icloud.com>",
-    sitename = "RadiometricCamera.jl",
+    # The docs are unversioned (built from main into the project page): the name carries the version they document.
+    sitename = "RadiometricCamera.jl v$(pkgversion(RadiometricCamera))",
     # api/pipeline.html measures 172.6 KiB (2026-12-01, 0.5.0: run_sensor's and the record writers' docstrings), above the default
     # warning size of 100 KiB and below the hard 200 KiB; split the page before it reaches 200 KiB.
     # Served under the project page at /docs/: canonical names that URL; plain .html page URLs (prettyurls = false) resolve the
