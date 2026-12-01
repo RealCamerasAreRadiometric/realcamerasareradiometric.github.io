@@ -1,6 +1,6 @@
 # A camera's spectral sensitivity (VisualRadiometryToolkitCore's fifth part of a `RadiometricCameraModel`) is not estimated by the
-# calibration: every rebuild of the camera from an estimate keeps it (`_with_estimated_parts`), and a record, which holds the default,
-# refuses a camera with another rather than dropping it.
+# calibration: every rebuild of the camera from an estimate keeps it (`_with_estimated_parts`), and a record, which holds the broadband one
+# (VisualRadiometryToolkitIO's body), refuses a camera with another rather than dropping it.
 
 @testitem "spectral sensitivity: a camera's part the calibration does not estimate survives its rebuilds" setup = [RCFixtures] begin
     using RadiometricCamera: _build_problem, _build_problem_grid, _extract_variables, _extract_variables_grid, _image_start, compute_mask,
@@ -58,7 +58,7 @@
         RC.load_state_into!(sr.f, sr.u0, sst, names)
         @test sr.u0.camera.spectral_sensitivity === TaggedSensitivity() && sr.u0.camera.aperture_radius ≈ 0.0312
 
-        # a record holds the default: a camera with another is refused by name, never written without it
+        # a record holds the broadband one (VisualRadiometryToolkitIO writes no other): a camera with another is refused by name, never written without it
         @test_throws "TaggedSensitivity" save_state(joinpath(dir, "tagged.json"), merge(state, (; camera = tagged(state.camera))))
         @test_throws "TaggedSensitivity" save_radiometric_camera(joinpath(dir, "camera.json"), RC.CalibratedCamera(tagged(state.camera), dec, st))
         @test !isfile(joinpath(dir, "tagged.json")) && !isfile(joinpath(dir, "camera.json"))

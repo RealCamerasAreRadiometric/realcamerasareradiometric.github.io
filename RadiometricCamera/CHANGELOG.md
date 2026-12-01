@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.6.0
+
+A feature minor, not breaking: the camera body of RadiometricCamera's records is VisualRadiometryToolkitIO's, and the records
+step up to `rc/radiometric_camera/v3.2` and `rc/calibration_state/v3.2`. RadiometricCamera moves to VisualRadiometryToolkitIO
+0.2.0 (`[compat]` `"0.2.0"`). Every record 0.5.0 reads still reads, number for number; a v3.2 record is new, and 0.5.0 refuses
+it. No calibration number moves: the golden outputs are unchanged.
+
+- **The camera body is VisualRadiometryToolkitIO's, not a copy of it.** RadiometricCamera wrote and read its own restatement of the
+  radiometric camera body (`_camera_body`, `_camera_from_body`, `_focus_body`, deleted); a camera record and a state now hold
+  VisualRadiometryToolkitIO's body (`RADIOMETRIC_CAMERA_BODY`), written by its `JSON.lower(style, ::RadiometricCameraModel)` and read
+  by its `JSON.lift(style, RadiometricCameraModel, body)`: the body of its `vrtk/radiometric_camera/v1.0` file, which its Mitsuba 3
+  sensor renders from. RadiometricCamera keeps only the refusals of its own history before the body is lifted (a removed focus
+  surface type by name, the removed non-central model's `radius_grid`, a focus `type` or `unit` but the one).
+- **Records: `rc/radiometric_camera/v3.1 → v3.2`, `rc/calibration_state/v3.1 → v3.2`** (written by `save_radiometric_camera` and
+  `save_state`). The body gains two keys: the focus surface's `system` (the (N + 3) × N map of its nodes' spline system, which a
+  reader outside Julia evaluates instead of solving it; VisualRadiometryToolkitIO's reader rebuilds it from the nodes and refuses a
+  stated one that differs) and `spectral_sensitivity` (`{"type": "broadband"}`). A camera without vignetting (`NoVignetting`) is
+  now written, its body without `vignetting`, and read back as none (0.5.0 refused it). A v3.1 camera or state reads through its
+  version step (`migrate_schema`, run by VisualGeometryToolkitIO's `read_record`): the step adds the nodes' system and the broadband
+  sensitivity, the only one a v3.1 record held, and every other value is read as stored, so a v3.1 record loads the camera it did
+  (the experiments' v3.1 goldens of the run of record, `siemens_coarse_full`, are unchanged and tested to load through it).
+- **What a record refuses is what VisualRadiometryToolkitIO cannot write.** A spectral sensitivity other than the broadband one
+  (VisualRadiometryToolkitIO's body defines no other: none is invented here), a camera not in double precision, a geometric camera
+  that is not a `BoundedCamera`, a radial vignetting on knots other than its chart's rule: each is VisualRadiometryToolkitIO's
+  `ArgumentError`, nothing written (0.5.0's refusal of a non-default spectral sensitivity was RadiometricCamera's own message).
+- The model of a camera record exports for a renderer outside Julia as
+  `VisualGeometryToolkitIO.save(path, load_radiometric_camera(record).model)`: the same body under VisualRadiometryToolkitIO's schema.
+
 ## 0.5.0 (breaking)
 
 A breaking minor: RadiometricCamera moves to VisualRadiometryToolkitCore 0.3.0 and VisualRadiometryToolkitIO 0.1.3 (`[compat]`

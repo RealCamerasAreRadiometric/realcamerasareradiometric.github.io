@@ -88,12 +88,12 @@ using VisualGeometryToolkitCore: hammersley                      # the radiance 
 # VisualRadiometryToolkitCore: the generic radiometric types this package's calibration method is written on (moved there from here and
 # from VisualGeometryToolkitCore; every name listed)
 import VisualRadiometryToolkitCore as VrtkCore
-import VisualRadiometryToolkitIO                  # the vignetting and environment-light bodies of RC's records: its methods of JSON.lower / JSON.lift on IO's style (records.jl)
+import VisualRadiometryToolkitIO                  # the radiometric camera, vignetting and environment-light bodies of RC's records: its methods of JSON.lower / JSON.lift on IO's style (records.jl)
 using VisualRadiometryToolkitCore: EnvironmentLight, SphericalHarmonicMap, coefficients, with_coefficients, max_degree, sh_count   # the light: real SH on a sphere
 using VisualRadiometryToolkitCore: AbstractVignetting, NoVignetting, TensorProductVignetting, RadialVignetting, VIGNETTING_TAGS,
                                    coefficient_jacobian, control_points, with_control_points, n_control_points   # the vignetting fields (their centre is `VgtkCore.center`)
 using VisualRadiometryToolkitCore: RadiometricCameraModel, with_vignetting, chief_ray, center_of_projection, aperture_direction   # the radiometric camera, its geometric camera's chief ray, the back-projection from the aperture on a camera's parts
-using VisualRadiometryToolkitCore: with_geometric, with_focus, with_aperture_radius, BroadbandSensitivity   # a camera's parts replaced, the others kept (`_with_estimated_parts`); the default spectral sensitivity (the one a record holds)
+using VisualRadiometryToolkitCore: with_geometric, with_focus, with_aperture_radius   # a camera's parts replaced, the others kept (`_with_estimated_parts`)
 using VisualRadiometryToolkitCore: Focus, FocusSpline                                           # the focus surface: the sensor-grid thin plate spline
 using VisualRadiometryToolkitCore: sensor_position, luma_image, SensorQuadrature, ApertureQuadrature, sensor_samples, sensor_sample,
                                    aperture_sample, aperture_weight, aperture_border_sample, n_disc, n_border              # the sensor domain and the quadrature rules
@@ -161,7 +161,7 @@ include("start/frontends/schoeps_run.jl")
 include("start/prepare.jl")
 include("calibration/calibrate.jl")
 include("io/run_outputs.jl")
-include("io/records.jl")       # RC's kinds: rc/radiometric_camera/v3.1, rc/radiometric_target/v2.0, rc/calibration_state/v3.1, …
+include("io/records.jl")       # RC's kinds: rc/radiometric_camera/v3.2, rc/radiometric_target/v2.0, rc/calibration_state/v3.2, …
 include("start/start_record.jl")              # the refinement's start as its own step: the start record
 include("precompile.jl")                         # the precompile workload: the hot paths' native code, cached in the package image
 

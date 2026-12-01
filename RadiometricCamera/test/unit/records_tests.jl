@@ -1,5 +1,5 @@
-# RadiometricCamera's records (src/io/records.jl): rc/radiometric_camera/v3.1, rc/radiometric_target/v2.0 and
-# rc/calibration_state/v3.1, every one through VisualGeometryToolkitIO's file boundary. A value comes back as it was written: bit for bit,
+# RadiometricCamera's records (src/io/records.jl): rc/radiometric_camera/v3.2, rc/radiometric_target/v2.0 and
+# rc/calibration_state/v3.2, every one through VisualGeometryToolkitIO's file boundary. A value comes back as it was written: bit for bit,
 # except a length (metres in memory, the file's mm on disk: ≤ 2 ulp at full precision) and a pose (IO's minimal form, a quaternion).
 
 @testitem "records: a calibration state, its radiometric camera and target read back as written" setup = [RCFixtures] begin
@@ -265,7 +265,7 @@ end
     end
 end
 
-@testitem "records: an earlier RC version is refused by name — RC ≤ 0.8 (IO 0.9's envelope) and RC 0.9–0.11.0 (no observation model); this package writes v3.1" setup = [RCFixtures] begin
+@testitem "records: an earlier RC version is refused by name — RC ≤ 0.8 (IO 0.9's envelope) and RC 0.9–0.11.0 (no observation model); this package writes v3.2" setup = [RCFixtures] begin
     using RadiometricCamera: Focus, FocusSpline, load_radiometric_camera, load_radiometric_target, load_state, RECORD_SCHEMAS, save_radiometric_camera
     import JSON
     lens = cam(VgtkCore.Lens(VgtkCore.DoubleSphere(0.25, 0.4)), 30.912, (12.24, 11.52), 24, 24)
@@ -275,11 +275,11 @@ end
     mktempdir() do out
         f = joinpath(out, "camera.json")
         save_radiometric_camera(f, cc)
-        @test VgtkIO.read_record(f).schema == RECORD_SCHEMAS.radiometric_camera == "rc/radiometric_camera/v3.1"
-        @test RECORD_SCHEMAS.calibration_state == "rc/calibration_state/v3.1"
+        @test VgtkIO.read_record(f).schema == RECORD_SCHEMAS.radiometric_camera == "rc/radiometric_camera/v3.2"
+        @test RECORD_SCHEMAS.calibration_state == "rc/calibration_state/v3.2"
         text = read(f, String)
         for old in ("rc/radiometric_camera/v2", "rc/radiometric_camera/v1")
-            g = joinpath(out, "old.json"); write(g, replace(text, "rc/radiometric_camera/v3.1" => old))
+            g = joinpath(out, "old.json"); write(g, replace(text, "rc/radiometric_camera/v3.2" => old))
             @test_throws "written by an earlier release, on an earlier VisualGeometryToolkitIO envelope: regenerate it" load_radiometric_camera(g)
         end
         # a camera of RC 0.9–0.11.0 states no observation model: refused (never migrated), naming the refinement step that regenerates it
@@ -288,8 +288,8 @@ end
         @test !occursin("observation_model", read(g, String))
         @test_throws "states no observation model" load_radiometric_camera(g)
         @test_throws "--stage=refine" load_radiometric_camera(g)
-        g = joinpath(out, "other.json"); write(g, replace(text, "rc/radiometric_camera/v3.1" => "vgio/cameras/v6.0"))
-        @test_throws "not a rc/radiometric_camera/v3.1 record" load_radiometric_camera(g)
+        g = joinpath(out, "other.json"); write(g, replace(text, "rc/radiometric_camera/v3.2" => "vgio/cameras/v6.0"))
+        @test_throws "not a rc/radiometric_camera/v3.2 record" load_radiometric_camera(g)
     end
     # the RC ≤ 0.8 states (rc/calibration_state v1, v2: test/fixtures/records_v1, records_v2, real files) are refused too: RC 0.11.1 retired
     # their version step (ruling (A')), which reached a v3.0 state — one without an observation model (owner 2026-11-15: refuse, never migrate)
@@ -302,5 +302,67 @@ end
     mktempdir() do out
         g = joinpath(out, "target.json"); write(g, "{\"schema\": \"rc/radiometric_target/v1\", \"length_unit\": \"mm\"}")
         @test_throws "written by an earlier release, on an earlier VisualGeometryToolkitIO envelope: regenerate it" load_radiometric_target(g)
+    end
+end
+
+@testitem "records: the camera body is VisualRadiometryToolkitIO's; a v3.1 camera or state (RC 0.5.0's) reads as it did" setup = [RCFixtures] begin
+    using RadiometricCamera: Focus, FocusSpline, load_radiometric_camera, load_state, RECORD_SCHEMAS, save_radiometric_camera, save_state
+    using VisualRadiometryToolkitCore: TensorProductVignetting, with_control_points
+    import VisualRadiometryToolkitIO, JSON
+    W = H = 24
+    lens = cam(VgtkCore.Lens(VgtkCore.DoubleSphere(0.25, 0.4)), 30.912, (12.24, 11.52), W, H)
+    focus = Focus(FocusSpline(VgtkCore.grid_nodes(3, VgtkCore.Rect(0, 0, W, H))), [1 / (1.5 + 0.1 * sin(3i)) for i in 1:9])
+    vig = let v = TensorProductVignetting((4, 4), VgtkCore.Rect(0, 0, W, H); degree = 2), g = range(-0.5, 0.5, length = 4)
+        with_control_points(v, [1.0 - 0.4 * (g[i]^2 + g[j]^2) for i in 1:4, j in 1:4])
+    end
+    camera = RadiometricCameraModel(lens, focus, 0.0386, vig)
+    cc = RC.CalibratedCamera(camera, RC.ObservationModel(RC.NoSensorRecord(), RC.Photosites(), :G), RC.RenderSettings())
+    body_keys = ("camera", "aperture", "focus", "vignetting", "spectral_sensitivity")
+    plain(p) = JSON.parsefile(p; dicttype = Dict{String, Any})
+    # the same camera: every part bit for bit (`radius`: the aperture radius's comparison; a length written again from metres is ≤ 2 ulp)
+    same(a, b; radius = ===) = a.geometric == b.geometric && a.focus == b.focus && radius(a.aperture_radius, b.aperture_radius) &&
+                               a.vignetting == b.vignetting && a.spectral_sensitivity === b.spectral_sensitivity
+    ulp2(a, b) = abs(a - b) <= 2 * eps(b)
+    mktempdir() do dir
+        # the record's camera body is the body of VisualRadiometryToolkitIO's vrtk/radiometric_camera file, key for key
+        f = joinpath(dir, "camera.json"); save_radiometric_camera(f, cc)
+        v = joinpath(dir, "camera.vrtk.json"); VgtkIO.save(v, camera)
+        d, e = plain(f), plain(v)
+        @test all(k -> d[k] == e[k], body_keys) && d["spectral_sensitivity"] == Dict("type" => "broadband") && haskey(d["focus"], "system")
+        c32 = load_radiometric_camera(f).model
+        @test same(VgtkIO.load(RadiometricCameraModel, v), c32) && c32.geometric == lens && c32.focus == focus && c32.vignetting == vig
+        # a camera without vignetting: VisualRadiometryToolkitIO's body holds none, and it reads back as none
+        nv = RadiometricCameraModel(lens, focus, 0.0386, VrtkCore.NoVignetting())
+        save_radiometric_camera(f, RC.CalibratedCamera(nv, cc.observation, cc.settings))
+        @test !haskey(plain(f), "vignetting") && load_radiometric_camera(f).model.vignetting isa VrtkCore.NoVignetting
+        # a v3.1 record is the v3.2 one without the focus surface's `system` and the `spectral_sensitivity`: it reads through its
+        # version step, the same camera (the step adds what VisualRadiometryToolkitIO's reader rebuilds and checks)
+        save_radiometric_camera(f, cc)
+        old(d, key) = (b = key === nothing ? d : d[key]; delete!(b["focus"], "system"); delete!(b, "spectral_sensitivity"); d)
+        g = joinpath(dir, "camera_v31.json")
+        open(io -> JSON.print(io, merge(old(plain(f), nothing), Dict("schema" => "rc/radiometric_camera/v3.1")), 4), g, "w")
+        @test !occursin("system", read(g, String)) && !occursin("spectral_sensitivity", read(g, String))
+        c31 = load_radiometric_camera(g)
+        @test same(c31.model, c32) && c31.observation == cc.observation && c31.settings == cc.settings
+        @test VgtkIO.read_record(g).schema == RECORD_SCHEMAS.radiometric_camera
+        # the v3.1 step keeps RC's refusals: a removed focus surface type by name
+        h = joinpath(dir, "camera_v31_removed.json")
+        write(h, replace(read(g, String), "\"sensor_thin_plate_spline\"" => "\"direction_spherical_spline\""))
+        @test_throws "the focus surface type \"direction_spherical_spline\" was removed" load_radiometric_camera(h)
+    end
+    # the v3.1 goldens of the run of record (experiments' siemens_coarse_full, RC 0.5.0's writer): a camera and a state read through the
+    # step, the state's camera the camera record's
+    golden = joinpath(pkgdir(RadiometricCamera), "..", "experiments", "test", "pipeline", "golden", "siemens_coarse_full")
+    gc, gs = joinpath(golden, "radiometric_camera.json"), joinpath(golden, "state.json")
+    @test JSON.parsefile(gc)["schema"] == "rc/radiometric_camera/v3.1" && JSON.parsefile(gs)["schema"] == "rc/calibration_state/v3.1"
+    c = load_radiometric_camera(gc); st = load_state(gs)
+    @test same(c.model, st.camera) && c.model.spectral_sensitivity === VrtkCore.BroadbandSensitivity()
+    @test c.model.focus.t̂_i == Float64.(JSON.parsefile(gc)["focus"]["parameters"])
+    # …and written again as v3.2 they read back the same camera
+    mktempdir() do dir
+        f = joinpath(dir, "camera.json"); save_radiometric_camera(f, c)
+        @test same(load_radiometric_camera(f).model, c.model; radius = ulp2)
+        g = joinpath(dir, "state.json"); save_state(g, st)
+        @test same(load_state(g).camera, st.camera; radius = ulp2)
     end
 end
