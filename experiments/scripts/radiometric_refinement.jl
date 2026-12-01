@@ -72,8 +72,8 @@ const STAGES = [
     Stage(:material_grid, "the material start of every case (scripts/material_grid.jl: the start's closed-form solves at every candidate of [material_grid], the lowest cost kept)";
           items = () -> CASES, product = c -> material_grid_product(CFG, c), run = c -> run_material_grid(CFG, c; R...)),
     Stage(:refine, "the radiometric refinement of every case from its material start (bin/refine.jl --start)";
-          items = () -> CASES, product = c -> refine_product(CFG, c),
-          run = c -> (produced(refine_product(CFG, c)) || refuse_pending(CFG, CFG_PATH); run_refine(CFG, c; R...))),   # [pending] blocks new work only
+          items = () -> CASES, product = c -> refinement_product(CFG, c),
+          run = c -> (produced(refinement_product(CFG, c)) || refuse_pending(CFG, CFG_PATH); run_refine(CFG, c; R...))),   # [pending] blocks new work only
 ]
 
 run_stages("radiometric_refinement", STAGES)

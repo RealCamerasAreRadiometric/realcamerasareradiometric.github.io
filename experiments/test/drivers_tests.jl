@@ -8,7 +8,7 @@
 @testsetup module DriverRuns
     using DrWatson
 
-    const DRIVERS = ("radiometric_refinement", "focus_surfaces", "texture_recovery", "frontends", "sensor_characterisation",
+    const DRIVERS = ("radiometric_refinement", "focus_surfaces", "texture_recovery", "frontends", "sensor_characterization",
                      "image_regions", "distance_maps", "timing", "vignetting_figure", "board_warping", "detector_bias",
                      "panorama_vignetting", "panorama_stitching", "panorama_figure",
                      "teaser")
@@ -192,15 +192,15 @@ end
         # tables less what the driver supplies (the inputs' paths and the frames' sensor record); the frames' gains stated
         for l in lenses
             pv = load_panorama_vignetting_config(projectdir("configs", "experiments", "panorama_vignetting_fx3_$l.toml"))
-            @test issubset(["lens", "raw", "sensor_characterisation"], keys(pv["inputs"])) && pv["example"]["vignetting"]["model"] == "radial"
-            @test setdiff(keys(pv["inputs"]), ["lens", "raw", "sensor_characterisation"]) ⊆ [t["input"] for t in values(get(pv, "image_regions", Dict()))]   # else: its image region's frames
+            @test issubset(["lens", "raw", "sensor_characterization"], keys(pv["inputs"])) && pv["example"]["vignetting"]["model"] == "radial"
+            @test setdiff(keys(pv["inputs"]), ["lens", "raw", "sensor_characterization"]) ⊆ [t["input"] for t in values(get(pv, "image_regions", Dict()))]   # else: its image region's frames
             @test !haskey(pv["example"], "output") && !haskey(pv["example"]["inputs"], "raw_dir") && !haskey(pv["example"]["inputs"], "lens")
-            @test !haskey(pv["example"]["decode"], "sensor_characterisation") && !haskey(pv["example"]["registration"], "sensor_characterisation")   # the driver's, from [inputs]
+            @test !haskey(pv["example"]["decode"], "sensor_characterization") && !haskey(pv["example"]["registration"], "sensor_characterization")   # the driver's, from [inputs]
             @test !haskey(pv["example"]["inputs"], "circle")      # the image circle is the camera's lens coverage: the sweep's image region (src/image_region.jl)
             @test pv["example"]["vignetting"]["gain_correction"] in ("none", "frame", "channel")
         end
         @test isfile(PANORAMA_EXAMPLE)
-        # every case's [pipeline] table reads as PipelineOptions, and its paths stay inside data_root()
+        # every case's [pipeline] table reads as RunOptions and CalibrationSettings, and its paths stay inside data_root()
         for f in ("radiometric_refinement.toml", "radiometric_refinement_vignetting.toml", "radiometric_refinement_board_warping.toml")
             cfg = TOML.parsefile(projectdir("configs", "experiments", f))
             for (c, t) in get(cfg, "cases", Dict()), (tb, kv) in get(t, "pipeline", Dict()), (k, v) in kv
@@ -219,7 +219,7 @@ end
         # (the 14 mm flattened by ~15; was 48 / 50)
         isfisheye(n) = occursin(r"^(ag10fe_|si27fe_|si30fe_)|fisheye", n)   # si30fe: the fisheye 30 cm set (2026-11-16)
         for x in ("radiometric_refinement", "radiometric_refinement_vignetting", "radiometric_refinement_board_warping"), (n, t) in load_radiometric_refinement_config(experiment_config(x))["cases"]
-            @test RadiometricCamera.pipeline_options(t["pipeline"]).lm.max_iter == (isfisheye(n) ? 50 : 25)
+            @test last(RadiometricCamera.read_calibration(t["pipeline"])).max_iter == (isfisheye(n) ? 50 : 25)
         end
         # the non-central spline is out of the paper (owner, 2026-11-11): no case, no chrome evaluation, no table row and no input of it
         # among the configs of record (the package's non-central model and its golden case are removed too, 2026-11-14)
@@ -240,7 +240,7 @@ end
         # the board-warping session's refinements (the supplement's board warping across lenses): the central spline on each of its six sets
         rb = load_radiometric_refinement_config(projectdir("configs", "experiments", "radiometric_refinement_board_warping.toml"))
         @test sort(collect(keys(rb["cases"]))) == sort(["bw_$(b)_$(l)_spline_warped" for b in ("ag", "si") for l in lenses])
-        @test all(t -> RadiometricCamera.pipeline_options(t["pipeline"]).camera.fnumber == 10.0, values(rb["cases"]))
+        @test all(t -> first(RadiometricCamera.pipeline_options(t["pipeline"])).camera.fnumber == 10.0, values(rb["cases"]))
         @test !isfile(projectdir("configs", "experiments", "radiometric_refinement_warping.toml"))
         # The global models of the refinements of record (kind = "lens") the heights alone (owner decision 2026-11-16: "heights only for
         # the global models", the warping ablation's `heights` mode): inplane "none", no inplane_start stated.

@@ -110,14 +110,14 @@ its title, its view and the spacing of its drawn lattice lines."""
 panel_settings() = [(; lens = String(c["lens"]), case = String(c["case"]), label = String(c["label"]), azimuth_deg = Float64(c["azimuth_deg"]),
                        elevation_deg = Float64(c["elevation_deg"]), grid_every = Int(c["grid_every"])) for c in panel_cases()]
 
-"The refinements the config names, `(config, case) => product` (`refine_product` of the refinement config), each config read and each case resolved once."
+"The refinements the config names, `(config, case) => product` (`refinement_product` of the refinement config), each config read and each case resolved once."
 const FOCUS_CASES = let cases = Dict{Tuple{String,String}, Product}(), configs = Dict{String, Any}()
     for (table, p) in named_refinements(CFG)
         k = (String(p["config"]), String(p["case"]))
         haskey(cases, k) && continue
         rc = get!(() -> load_radiometric_refinement_config(projectdir(k[1])), configs, k[1])
         haskey(rc["cases"], k[2]) || throw(ArgumentError("$CFG_PATH $table: $(k[1]) has no case $(repr(k[2]))"))
-        cases[k] = refine_product(rc, k[2])
+        cases[k] = refinement_product(rc, k[2])
     end
     cases
 end

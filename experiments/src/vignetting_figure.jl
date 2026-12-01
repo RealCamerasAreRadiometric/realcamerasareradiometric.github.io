@@ -80,7 +80,7 @@ end
     vignetting_refinements(cfg; path = "the config") -> Dict
 
 Per lens of `cfg`, `lens => (; config, rc, case, product)`: its refinement config of record (the path as the config states it and the
-loaded config, each file loaded once), its case and the case's refine product (`refine_product`). A case the refinement config does
+loaded config, each file loaded once), its case and the case's refine product (`refinement_product`). A case the refinement config does
 not hold is an `ArgumentError` naming `path`, the file `cfg` was read from.
 """
 function vignetting_refinements(cfg::AbstractDict; path::AbstractString = "the config")
@@ -88,7 +88,7 @@ function vignetting_refinements(cfg::AbstractDict; path::AbstractString = "the c
     return Dict{String, Any}(k => begin
             rc = get!(() -> load_radiometric_refinement_config(projectdir(t["config"])), loaded, String(t["config"]))
             haskey(rc["cases"], t["case"]) || throw(ArgumentError("$path [lenses.$k]: $(t["config"]) has no case $(repr(t["case"]))"))
-            (; config = String(t["config"]), rc, case = String(t["case"]), product = refine_product(rc, t["case"]))
+            (; config = String(t["config"]), rc, case = String(t["case"]), product = refinement_product(rc, t["case"]))
         end for (k, t) in cfg["lenses"])
 end
 
@@ -108,30 +108,31 @@ vignetting_figure_product(cfg::AbstractDict, refinements = vignetting_refinement
 # ---- the thin lens model's focal length -----------------------------------------------------------------------------------------------
 
 """
-    thin_lens_focal_px(options, W, H) -> Float64
+    thin_lens_focal_px(run, W, H) -> Float64
 
-The nominal focal length of a refinement case in pixels of its `W` × `H` photographs: `camera.f_mm` of the case's [pipeline] table
-(`options`, RadiometricCamera's `PipelineOptions`) over the pixel pitch of the run's sensor — RadiometricCamera's `run_sensor`, the
-sensor width `camera.sensor_mm` over `W` pixels: the sensor the refinement itself builds for these photographs and converts a focal
-length with, so no pixel size is stated here.
+The nominal focal length of a refinement case in pixels of its `W` × `H` photographs: `camera.f_mm` of the case's run options
+(`run`, RadiometricCamera's `RunOptions`) over the pixel pitch of the run's sensor — Core's `Sensor` of the `W × H` image whose
+pitch is the sensor width `camera.sensor_mm` over `W` pixels, the sensor the refinement itself builds for these photographs and
+converts a focal length with, so no pixel size is stated here.
 """
-function thin_lens_focal_px(options::RadiometricCamera.PipelineOptions, W::Integer, H::Integer)
-    sensor = RadiometricCamera.run_sensor(options, W, H)
+function thin_lens_focal_px(run::RadiometricCamera.RunOptions, W::Integer, H::Integer)
+    sensor = VgtkCore.Sensor(VgtkCore.Size2(Int(W), Int(H)), run.camera.sensor_mm * VgtkCore.mm / W)
     pitch_mm = VgtkCore.ustrip(VgtkCore.mm, VgtkCore.px * sensor.pitch.width)   # the length of one pixel along the rows
-    return options.camera.f_mm / pitch_mm
+    return run.camera.f_mm / pitch_mm
 end
 
 """
     case_focal_length(rc, case, camera) -> (; f_mm, f_px)
 
 The thin lens model's focal length of a lens, taken from its refinement: `f_mm`, the nominal focal length of `[cases.<case>]` of the
-refinement config `rc` (its `[pipeline.camera] f_mm`, read as the refinement reads its [pipeline] table: `pipeline_options`), and
-`f_px`, the same in pixels of the refined `camera`'s photographs (`thin_lens_focal_px` with the size of the camera's sensor).
+refinement config `rc` (its `[pipeline.camera] f_mm`, read as the refinement reads its [pipeline] table: the run options of
+`pipeline_options`), and `f_px`, the same in pixels of the refined `camera`'s photographs (`thin_lens_focal_px` with the size of the
+camera's sensor).
 """
 function case_focal_length(rc::AbstractDict, case::AbstractString, camera)
-    options = pipeline_options(rc["cases"][case]["pipeline"])
+    run = first(pipeline_options(rc["cases"][case]["pipeline"]))
     e = VgtkCore.extent(camera.model.geometric)
-    return (; f_mm = options.camera.f_mm, f_px = thin_lens_focal_px(options, Int(e.width), Int(e.height)))
+    return (; f_mm = run.camera.f_mm, f_px = thin_lens_focal_px(run, Int(e.width), Int(e.height)))
 end
 
 # ---- the diagonal ------------------------------------------------------------------------------------------------------------------
@@ -222,21 +223,21 @@ end
 # ---- a lens: its camera, its diffuser photograph -----------------------------------------------------------------------------------
 
 """
-    green_photosite_image(camera, photograph; characterisation) -> Matrix{Float64}
+    green_photosite_image(camera, photograph; characterization) -> Matrix{Float64}
 
 The RAW `photograph` as the calibrated `camera` (a `CalibratedCamera`) observes it, an image of its sensor (rows × columns): at every
 usable green photosite its linear value, NaN everywhere else. The photograph is read through RadiometricCamera's entry point under
-the camera's own observation model (`photo_set(camera, [photograph]; characterisation)`, `observe`; the values `masked_observations`
+the camera's own observation model (`photo_set(camera, [photograph]; characterization)`, `observe`; the values `masked_observations`
 returns, the refinement's own reader): the sensor record's black is subtracted, the photosites the record lists as defects and the
-censored ones are left out. `characterisation` is the location of the camera's sensor record (`case_characterisation`; `nothing` for a
+censored ones are left out. `characterization` is the location of the camera's sensor record (`case_characterization`; `nothing` for a
 camera calibrated without one). A decoded image, or another record than the camera's, is refused there; a camera calibrated on
 another channel than the green is refused here.
 """
-function green_photosite_image(camera, photograph::AbstractString; characterisation::Union{Nothing, AbstractString})
+function green_photosite_image(camera, photograph::AbstractString; characterization::Union{Nothing, AbstractString})
     camera.observation.channel === :G ||
         throw(ArgumentError("green_photosite_image: the camera was calibrated on the channel $(camera.observation.channel); the flat field is read at its green photosites"))
     e = VgtkCore.extent(camera.model.geometric); W, H = Int(e.width), Int(e.height)
-    photos = RadiometricCamera.photo_set(camera, [photograph]; characterisation)
+    photos = RadiometricCamera.photo_set(camera, [photograph]; characterization)
     return photosite_image(RadiometricCamera.observe(photos, 1, trues(H, W))...)
 end
 
@@ -283,14 +284,14 @@ function imaged_away_from_rim(lens::VgtkCore.BoundedCamera, rim_px::Real)
 end
 
 """
-    lens_diagonal(camera, photograph, f_px, diagonal; characterisation) -> NamedTuple
+    lens_diagonal(camera, photograph, f_px, diagonal; characterization) -> NamedTuple
 
 The curves of one lens (`vignetting_diagonal`) from its refined `camera` (a `CalibratedCamera`: its learned vignetting, its lens
 coverage, its observation model) and its diffuser `photograph` (a RAW file, `green_photosite_image`), with the settings `diagonal`
 (the config's `[diagonal]` table); with them the number of green photosites read (`photosites`).
 """
-function lens_diagonal(camera, photograph::AbstractString, f_px::Real, diagonal::AbstractDict; characterisation::Union{Nothing, AbstractString})
-    flat = green_photosite_image(camera, photograph; characterisation)
+function lens_diagonal(camera, photograph::AbstractString, f_px::Real, diagonal::AbstractDict; characterization::Union{Nothing, AbstractString})
+    flat = green_photosite_image(camera, photograph; characterization)
     region = imaged_away_from_rim(camera.model.geometric, diagonal["rim_px"])
     d = vignetting_diagonal(flat, camera.model.vignetting, f_px; inside = (x, y) -> VgtkCore.Point2{Float64}(x, y) ∈ region,
                             spacing_px = diagonal["spacing_px"], blur_px = diagonal["blur_px"], centre_px = diagonal["centre_px"])

@@ -130,7 +130,7 @@ function detector_bias_evaluate_product(cfg::AbstractDict, case::AbstractString)
     t = cfg["cases"][case]
     return driver_product("evaluate", Dict{String, Any}("experiment" => cfg["experiment"], "evaluate" => cfg["evaluate"], "case" => case,
                                                         "truth" => input_record(cfg["inputs"][t["truth"]]),
-                                                        "upstream" => Dict{String, Any}("refine" => refine_product(cfg, case).key, "start" => start_product(cfg, case).key));
+                                                        "upstream" => Dict{String, Any}("refine" => refinement_product(cfg, case).key, "start" => start_product(cfg, case).key));
                           output = "scores.json")
 end
 

@@ -119,10 +119,10 @@ end
         @test sort(collect(keys(cfg["cases"]))) == [ocv, spline] && !haskey(cfg, "kinds")
         @test cfg["cases"][ocv]["kind"] == "lens" && cfg["cases"][spline]["kind"] == "grid"
         @test all(c -> length(cfg["views"][cfg["cases"][c]["views"]]) == 200, (ocv, spline))
-        o = RadiometricCamera.pipeline_options(cfg["cases"][ocv]["pipeline"]); s = RadiometricCamera.pipeline_options(cfg["cases"][spline]["pipeline"])
-        @test o.masks.samples_per_view == 8192 && s.masks.samples_per_view == 16384           # [kinds] of the refinements of record
-        @test o.io.channel == "RGB" && s.io.channel == "RGB" && o.lm.max_iter == 36 && s.lm.max_iter == 50
-        @test s.masks.lens_coverage_scale == 0.9 && cfg["cases"][spline]["pipeline"]["grid"]["smoothness"]["weight"] == 0.01   # the paper's figure
+        o = RadiometricCamera.read_calibration(cfg["cases"][ocv]["pipeline"]); s = RadiometricCamera.read_calibration(cfg["cases"][spline]["pipeline"])   # (run, settings, algorithm, stops)
+        @test o[2].masks.samples_per_view == 8192 && s[2].masks.samples_per_view == 16384     # [kinds] of the refinements of record
+        @test o[1].io.channel == "RGB" && s[1].io.channel == "RGB" && o[4].max_iter == 36 && s[4].max_iter == 50
+        @test s[2].masks.lens_coverage_scale == 0.9 && cfg["cases"][spline]["pipeline"]["grid"]["smoothness"]["weight"] == 0.01   # the paper's figure
         @test detector_bias_renders(cfg, ocv) == "renders_fov_aprilgrid" && detector_bias_renders(cfg, spline) == "renders_ds_siemens"
         # the camera a case starts from: a global model's record of the data root, a spline case's own start
         withenv("VGTK_DATA_ROOT" => mktempdir()) do
@@ -134,7 +134,7 @@ end
     @testset "the products: an evaluation keyed by its start and refinement, the figure by its rows' evaluations and detections" begin
         e = detector_bias_evaluate_product(cfg, spline)
         @test e.name == "evaluate" && e.experiment == "detector_bias" && e.output == "scores.json"
-        @test e.record["upstream"] == Dict("start" => start_product(cfg, spline).key, "refine" => refine_product(cfg, spline).key)
+        @test e.record["upstream"] == Dict("start" => start_product(cfg, spline).key, "refine" => refinement_product(cfg, spline).key)
         @test e.record["truth"]["path"] == cfg["inputs"]["truth_ds_siemens"]["path"] && e.key != detector_bias_evaluate_product(cfg, ocv).key
         p = detector_bias_figures_product(cfg)
         @test p.name == "figures" && p.experiment == "detector_bias" && p.output == "numbers.tex" && !haskey(p.record, "execution")   # one result at any thread count

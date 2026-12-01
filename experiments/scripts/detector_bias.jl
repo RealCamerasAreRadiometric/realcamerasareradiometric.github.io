@@ -45,7 +45,7 @@ detect() = (require_stage_inputs(CFG, "detect"); nothing)
 start_dir(c) = produce_upstream(start_product(CFG, c), "the evaluation of case $c: its start"; make = () -> run_start(CFG, c; R...),
                                 command = driver_run(DRIVER, CFG_PATH, "start"; case = c).command, gpu = runs_on_gpu(CFG["cases"][c]))
 "The directory of the refine product of case `c`, produced on demand (its stage refine, on a GPU where its [pipeline] runs on one)."
-refine_dir(c) = produce_upstream(refine_product(CFG, c), "the evaluation of case $c: its refinement"; make = () -> run_refine(CFG, c; R...),
+refine_dir(c) = produce_upstream(refinement_product(CFG, c), "the evaluation of case $c: its refinement"; make = () -> run_refine(CFG, c; R...),
                                  command = driver_run(DRIVER, CFG_PATH, "start,refine"; case = c).command, gpu = runs_on_gpu(CFG["cases"][c]))
 
 "Stage evaluate of case `c` (`evaluate_detector_bias`): from its refine and start products, each produced first when it is missing."
@@ -87,7 +87,7 @@ const STAGES = [
           items = () -> CASES, product = c -> start_product(CFG, c),
           run = c -> start_with_refine(CFG, c) || run_start(CFG, c; R...)),   # with its refinement to run: one child, the refine stage's
     Stage(:refine, "the radiometric refinement of every case from its start (bin/refine.jl --start)";
-          items = () -> CASES, product = c -> refine_product(CFG, c), run = c -> run_refine(CFG, c; R...)),
+          items = () -> CASES, product = c -> refinement_product(CFG, c), run = c -> run_refine(CFG, c; R...)),
     Stage(:evaluate, "per case, at its start and its last checkpoint: the errors against the truth under the run's own and under the true poses";
           items = () -> CASES, product = c -> detector_bias_evaluate_product(CFG, c), run = evaluate_case),
     Stage(:figures, "the paper's figure fig:detector-bias (plotsdir(<asset_dir>.tex, <asset_dir>/, <asset_dir>-caption.tex)), its tables, numbers.tex";

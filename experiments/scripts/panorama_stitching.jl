@@ -181,7 +181,8 @@ panoramas(p) = produce(p; product_records(DRIVER, CFG_PATH)...) do dir
     R = rooftop(); t = CFG["panoramas"]; d = R.C.cfg["domain"]; K = length(R.inp.frames)
     # the candidates' vignettings are host functions (a learned map is a host array): the frames on the host
     sweep = (; R.lens, frames = R.inp.frames, saturated = R.inp.saturated, rotations = R.reg.rotations, R.inp.frame_map, R.inp.plane_maps)
-    gc = (; cfg = merge(R.C.cfg, Dict("vignetting" => merge(R.C.cfg["vignetting"], Dict("gain_correction" => "channel")))), R.C.out, R.C.path)
+    gc = (; cfg = merge(R.C.cfg, Dict("vignetting_self_calibration" => merge(R.C.cfg["vignetting_self_calibration"], Dict("gain_correction" => "channel")))),
+          R.C.out, R.C.path)   # the example's config as load_config reads it (its current version: the fit's settings in [vignetting_self_calibration])
     gains(v) = t["gains"] == "fit" ?   # PanoramaStitching's fit with the candidate's V held fixed: the frames' gains alone
         Matrix{Float64}(panorama_example_call(:fit, "radial", gc, R.lens, (; sweep.frames, sweep.saturated, sweep.frame_map, sweep.plane_maps), sweep.rotations, R.W, R.H;
                                               vignetting = v).metadata.gains) :

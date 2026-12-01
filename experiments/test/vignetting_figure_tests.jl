@@ -190,7 +190,7 @@ end
         @test_throws ArgumentError vignetting_diagonal(flat, V, f; inside = (x, y) -> false, spacing_px = 2.0, blur_px = 5, centre_px = 20)
         # the camera is asked: its lens coverage less a rim, inside its sensor (Core's lens_coverage and imaged_region)
         K = VgtkCore.CameraCalibrationMat(SMatrix{3, 3}(300.0, 0, 0, 0, 300.0, 0, cx, cy, 1))
-        pinhole = VgtkCore.BoundedCamera(VgtkCore.CameraModel(VgtkCore.LogicalIntrinsics(K), VgtkCore.Pinhole()), VgtkCore.Size2(W, H))
+        pinhole = VgtkCore.BoundedCamera(VgtkCore.CameraModel(VgtkCore.LogicalIntrinsics(K), VgtkCore.Lens(VgtkCore.Perspective())), VgtkCore.Size2(W, H))
         circle = VgtkCore.with_lens_coverage(pinhole, VgtkCore.Circle(VgtkCore.Point2(200.0, 150.0), 115.0))
         inside(region) = (x, y) -> VgtkCore.Point2{Float64}(x, y) ∈ region
         r = vignetting_diagonal(flat, V, f; inside = inside(imaged_away_from_rim(circle, 15)), spacing_px = 2.0, blur_px = 5, centre_px = 20)
@@ -304,7 +304,7 @@ end
             p = vignetting_figure_product(cfg, refs)
             @test p.name == "figures" && p.experiment == "vignetting_figure" && p.output == "numbers.tex"
             rc = load_radiometric_refinement_config(projectdir("configs", "experiments", "radiometric_refinement_vignetting.toml"))
-            @test p.record["upstream"] == Dict(k => refine_product(rc, cfg["lenses"][k]["case"]).key for k in cfg["figure"]["order"])
+            @test p.record["upstream"] == Dict(k => refinement_product(rc, cfg["lenses"][k]["case"]).key for k in cfg["figure"]["order"])
             @test !haskey(p.record, "execution")                                           # serial: the thread count keys nothing
             key(change) = (c = load_vignetting_figure_config(edited(change)); vignetting_figure_product(c, vignetting_refinements(c)).key)
             @test key(identity) == p.key
@@ -322,18 +322,18 @@ end
 
     @testset "the thin lens model's focal length: the refinement case's own f_mm, in pixels of its run's sensor" begin
         rc = load_radiometric_refinement_config(projectdir("configs", "experiments", "radiometric_refinement_vignetting.toml"))
-        options(k) = pipeline_options(rc["cases"][cfg["lenses"][k]["case"]]["pipeline"])
+        options(k) = first(pipeline_options(rc["cases"][cfg["lenses"][k]["case"]]["pipeline"]))   # the case's run options
         W, H = 4256, 2848                                                              # the FX3's raw grid
         order = cfg["figure"]["order"]
         @test [options(k).camera.f_mm for k in order] == [14.6776, 7.8057, 21.1975]
         @test [round(thin_lens_focal_px(options(k), W, H); digits = 1) for k in order] == [1754.7, 933.2, 2534.2]
-        # f_mm over the pixel pitch of the run's sensor (RadiometricCamera's run_sensor: the sensor width over the photographs' width)
+        # f_mm over the pixel pitch of the run's sensor (the sensor width over the photographs' width)
         o = options("tamron")
         @test thin_lens_focal_px(o, W, H) ≈ o.camera.f_mm / o.camera.sensor_mm * W rtol = 1e-14
         @test thin_lens_focal_px(o, W ÷ 2, H ÷ 2) ≈ thin_lens_focal_px(o, W, H) / 2 rtol = 1e-14   # photographs of half the width: pixels twice as large
         # a lens's focal length from its refinement case and its refined camera, whose sensor gives the photographs' size
         K = VgtkCore.CameraCalibrationMat(SMatrix{3, 3}(2480.0, 0, 0, 0, 2480.0, 0, W / 2, H / 2, 1))
-        camera = (; model = (; geometric = VgtkCore.BoundedCamera(VgtkCore.CameraModel(VgtkCore.LogicalIntrinsics(K), VgtkCore.Pinhole()), VgtkCore.Size2(W, H))))
+        camera = (; model = (; geometric = VgtkCore.BoundedCamera(VgtkCore.CameraModel(VgtkCore.LogicalIntrinsics(K), VgtkCore.Lens(VgtkCore.Perspective())), VgtkCore.Size2(W, H))))
         f = case_focal_length(rc, cfg["lenses"]["tamron"]["case"], camera)
         @test f.f_mm == 21.1975 && f.f_px == thin_lens_focal_px(o, W, H)               # not the camera's own intrinsics (2480 px)
     end

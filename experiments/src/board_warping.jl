@@ -201,7 +201,7 @@ refine product. Sampling a surface and writing text sum over no thread chunks, s
 """
 function board_warping_figures_product(cfg::AbstractDict)
     rc = board_warping_refinements(cfg)
-    up = Dict{String, Any}(c.case => refine_product(rc, c.case).key for c in board_warping_cases(cfg))
+    up = Dict{String, Any}(c.case => refinement_product(rc, c.case).key for c in board_warping_cases(cfg))
     return driver_product("figures", Dict{String, Any}("experiment" => cfg["experiment"], "heights" => cfg["heights"], "sets" => cfg["sets"],
                                                        "figure" => cfg["figure"], "upstream" => up); output = "numbers.tex", threads = nothing)
 end

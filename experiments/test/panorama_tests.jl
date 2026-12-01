@@ -75,14 +75,14 @@ end
         @test cfg["panoramas"]["exposure_candidate"] in keys(cfg["maps"])                      # the PNGs' exposure: a corrected panorama's
         @test cfg["panoramas"]["unit_ring_deg"] == (l == "fisheye" ? [0.0, 10.0] : [0.0, 5.0])
         # the frames are decoded under the record the refinement read its photographs under: one sensor record for both
-        fx3 = rv["inputs"]["fx3_sensor_characterisation"]; sc = pv["inputs"]["sensor_characterisation"]
+        fx3 = rv["inputs"]["fx3_sensor_characterization"]; sc = pv["inputs"]["sensor_characterization"]
         @test (sc["tier"], sc["path"], sc["sha256"]) == (fx3["tier"], fx3["path"], fx3["sha256"])
         # the products: the panoramas keyed by the sweep's run and the learned maps, the maps by the refinement
         withenv("VGTK_DATA_ROOT" => mktempdir(), "VGTK_RESULTS_ROOT" => mktempdir(), "VGTK_SCRATCH" => "1") do
             p = panoramas_product(cfg, up); e = panorama_maps_product(cfg, up)
             @test p.name == "panoramas" && p.output == "panoramas.json" && e.name == "evaluate" && e.output == "maps.json"
             @test p.record["upstream"] == Dict("panorama_vignetting" => panorama_vignetting_product(pv).key, "maps" => e.key)
-            @test e.record["upstream"] == Dict("learned" => refine_product(rv, cfg["maps"]["learned"]["case"]).key)
+            @test e.record["upstream"] == Dict("learned" => refinement_product(rv, cfg["maps"]["learned"]["case"]).key)
         end
     end
     # a config with a key removed, and one with an unknown key: each refused by name
@@ -121,7 +121,7 @@ end
         @test c["lens_coverage"] == cov && !endswith(c["inputs"]["lens"]["path"], "_lens_coverage.json") && !haskey(c["example"]["inputs"], "circle")
         withenv("VGTK_DATA_ROOT" => mktempdir(), "VGTK_RESULTS_ROOT" => mktempdir(), "VGTK_SCRATCH" => "1") do
             @test panorama_vignetting_product(c).record["lens_coverage"] == lens_coverage_key(c, cov)        # the run is keyed by its coverage's image region
-            @test sort(collect(keys(panorama_vignetting_product(c).record["inputs"]))) == ["lens", "raw", "sensor_characterisation"]
+            @test sort(collect(keys(panorama_vignetting_product(c).record["inputs"]))) == ["lens", "raw", "sensor_characterization"]
         end
     end
     # the camera: the store's camera with the record's coverage, written into the run; the record measured on demand
@@ -222,9 +222,9 @@ end
     end
     # what the driver supplies from [inputs] is no key of [example]: the frames' folder, the camera, the frames' sensor record (stated
     # once, for the decode and for the detector); a config without the record's input is refused
-    @test occursin("is the driver's ([inputs.sensor_characterisation])", m(() -> load_panorama_vignetting_config(edited(c -> c["example"]["decode"]["sensor_characterisation"] = "none"))))
+    @test occursin("is the driver's ([inputs.sensor_characterization])", m(() -> load_panorama_vignetting_config(edited(c -> c["example"]["decode"]["sensor_characterization"] = "none"))))
     @test occursin("is the driver's ([inputs.raw])", m(() -> load_panorama_vignetting_config(edited(c -> c["example"]["inputs"]["raw_dir"] = "x"))))
-    @test occursin("sensor_characterisation", m(() -> load_panorama_vignetting_config(edited(c -> delete!(c["inputs"], "sensor_characterisation")))))
+    @test occursin("sensor_characterization", m(() -> load_panorama_vignetting_config(edited(c -> delete!(c["inputs"], "sensor_characterization")))))
     @test !isassigned(PANORAMA_EXAMPLE_MODULE)
     # the one refusal point is the load: the example is loaded lazily by the first call into it (panorama_example_call)
     @test !any(f -> occursin("require_panorama_example", read(projectdir("scripts", f), String)), ("panorama_vignetting.jl", "panorama_stitching.jl"))
@@ -266,7 +266,7 @@ end
     @test :vignetting in keywords(definition(ex, :fit))
     @test :log in keywords(definition(ex, :registration)) && :masks in keywords(definition(ex, :decoded_frames))
     @test issubset([:raw_width, :raw_height], keywords(definition(ex, :load_lens)))
-    @test occursin("sensor_characterisation_sha256 = sha", text) && occursin("save_srgb(path, img, exposure, wb)", text)
+    @test occursin("sensor_characterization_sha256 = sha", text) && occursin("save_srgb(path, img, exposure, wb)", text)
     # run_example returns its run's directory (the stage evaluate records it among its inputs)
     @test occursin(r"function run_example\(config_path; force = false\)", text) && last(filter(x -> x.head === :return, exprs(definition(ex, :run_example)))).args[1] === :dir
     # the config keys the driver supplies are keys the example reads (its sensor records, required for the decode and the detector)

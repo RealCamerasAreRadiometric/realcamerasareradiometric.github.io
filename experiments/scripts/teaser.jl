@@ -24,7 +24,7 @@ using DrWatson
 include(srcdir("experiments.jl"))
 include(srcdir("drivers.jl"))
 include(srcdir("panorama_example.jl"))                                        # the sweep's config the lens's config reads (panorama_vignetting_product)
-include(srcdir("radiometric_refinement.jl"))                                  # the refinement config it reads (refine_product)
+include(srcdir("radiometric_refinement.jl"))                                  # the refinement config it reads (refinement_product)
 include(srcdir("panorama_stitching.jl"))                                      # the lens's config and its panoramas product
 include(srcdir("paper_figures", "PaperFigures.jl"))                           # the figure's PGFPlots text (its generator: teaser.jl there) and its PNG files
 using VisualGeometryToolkitEval.Experiments: run_isolated                     # the texture driver in a module of its own (its bands product); a missing upstream's driver (driver_run)

@@ -72,7 +72,7 @@
     end
 
     @testset "the keys: start → material grid → refinement" begin
-        s, g, r = start_product(rc, case), material_grid_product(rc, case), refine_product(rc, case)
+        s, g, r = start_product(rc, case), material_grid_product(rc, case), refinement_product(rc, case)
         @test g.name == "material_grid" && g.output == RadiometricCamera.START_RECORD_FILE          # a start record: what bin/refine.jl --start reads
         @test g.record["material_grid"] == Dict{String, Any}(case => rc["material_grid"]) && g.record["upstream"] == Dict{String, Any}("start" => s.key)
         @test g.record["record"] == EXPERIMENT_RECORD_SCHEMAS.material_grid && g.record["start_record"] == RadiometricCamera.RECORD_SCHEMAS.refinement_start
@@ -80,18 +80,18 @@
         @test dirname(product_dir(g)) == joinpath(results_root(), "radiometric_refinement", "material_grid")
         # another grid: another material start and another refinement, the same start
         c2 = deepcopy(rc); c2["material_grid"]["alpha_cells"] = 4
-        @test start_product(c2, case).key == s.key && material_grid_product(c2, case).key != g.key && refine_product(c2, case).key != r.key
+        @test start_product(c2, case).key == s.key && material_grid_product(c2, case).key != g.key && refinement_product(c2, case).key != r.key
         # a start setting (the case's own [material]): all three; a refinement-only setting: the refinement alone
         c2 = deepcopy(rc); c2["cases"][case]["pipeline"]["material"]["mu"] = 0.3
-        @test start_product(c2, case).key != s.key && material_grid_product(c2, case).key != g.key && refine_product(c2, case).key != r.key
+        @test start_product(c2, case).key != s.key && material_grid_product(c2, case).key != g.key && refinement_product(c2, case).key != r.key
         c2 = deepcopy(rc); c2["cases"][case]["pipeline"]["lm"]["max_iter"] = 7
-        @test start_product(c2, case).key == s.key && material_grid_product(c2, case).key == g.key && refine_product(c2, case).key != r.key
+        @test start_product(c2, case).key == s.key && material_grid_product(c2, case).key == g.key && refinement_product(c2, case).key != r.key
         # the grid as its config's `source` states it keys as the grid stated: the resolved values key, whichever file holds them
         rv = load_radiometric_refinement_config(projectdir("configs", "experiments", "radiometric_refinement_vignetting.toml"))
         @test material_grid_product(rv, "f4_tamron_spline_warped").record["material_grid"]["f4_tamron_spline_warped"] == rc["material_grid"]
         # a config that states no grid (another driver's: the detector bias) refines from its start, keyed as before
         c2 = deepcopy(rc); delete!(c2, "material_grid")
-        @test refine_product(c2, case).record["upstream"] == Dict{String, Any}("start" => s.key)
+        @test refinement_product(c2, case).record["upstream"] == Dict{String, Any}("start" => s.key)
         # the stage's child reads the start's own settings: the table of the start, never a refinement-only key
         st = start_settings(rc["cases"][case])
         @test !haskey(st["pipeline"], "lm") && st["pipeline"]["material"] == rc["cases"][case]["pipeline"]["material"]
@@ -135,7 +135,8 @@
         @test occursin("cli_shard(ARGS, [(c, k) for c in CASES for k in 1:something(GRID_PARTS, 0)])", drv)
         @test !occursin("start_with_refine", drv)               # the start is its own child: the material grid reads its record
         child = read(projectdir("scripts", "material_grid.jl"), String)
-        @test occursin("load_calibration_start(START; options = OPTIONS, device = DEVICE)", child) && occursin("save_calibration_start(", child)
+        @test occursin("load_calibration_start(START; run = RUN, settings = SETTINGS, device = DEVICE)", child) && occursin("save_calibration_start(", child)
+        @test findfirst("refuse_unsearchable_start(f, TABLE)", child).start < findfirst("material_grid_search!(", child).start   # refused before any solve
         @test occursin("cli_option(ARGS, \"part\", \"\")", child) && occursin("cli_option(ARGS, \"parts\", \"\")", child)
         @test findfirst("read_material_grid_parts(PARTS, GRID)", child).start < findfirst("load_calibration_start(", child).start   # refused before the start is loaded
         src = read(projectdir("src", "drivers.jl"), String)
@@ -172,9 +173,10 @@ end
                             refractive_index_paper = truth.eta_noink, diffuse_weight = μ)
 
     tex = fixture_board()
-    board = RC.TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], tex; facing = [0.0, 0.0, 1.5])
+    board = VrtkCore.with_facing(VrtkCore.TexturedTarget([-1.0, -1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], tex), [0.0, 0.0, 1.5])
     W = H = 24
-    glens = RC.grid_model(cam(VgtkCore.Lens(VgtkCore.DoubleSphere(0.25, 0.4)), 30.912, (12.24, 11.52), W, H), 10, 10)
+    glens = VgtkCore.solve(VgtkCore.EstimationProblem(VgtkCore.SplineLens, cam(VgtkCore.Lens(VgtkCore.DoubleSphere(0.25, 0.4)), 30.912, (12.24, 11.52), W, H)),
+                           RC.GridStart(; lattice = RC.ImageLattice(10, 10))).u
     poses = [VgtkCore.EuclideanMap(SMatrix{3, 3}(exp_so3(SVector(π, 0.0, 0.0)) * exp_so3(SVector(0.15 * cos(k), 0.12 * sin(k), 0.1 * k))),
                                    SVector{3}(SVector(0.3 * cos(k), 0.3 * sin(k), 1.4 + 0.1 * k)); check = false) for k in 1:2]
     detections(k) = [(p, X) for X in (SVector(x, y, 0.0) for x in -0.5:0.1:0.5 for y in -0.5:0.1:0.5)
@@ -188,47 +190,55 @@ end
         table = Dict{String, Any}("io" => Dict{String, Any}("channel" => "RGB"), "masks" => Dict{String, Any}("samples_per_view" => 10^9, "seed" => 1),
                                   "rendering" => Dict{String, Any}("N" => 4, "n_rho" => 2, "n_phi" => 6, "n_p" => 2),
                                   "material" => Dict{String, Any}("alpha_ink" => 0.3, "alpha_noink" => 0.2, "eta_ink" => 1.5, "eta_noink" => 1.6, "mu" => μ))
-        run_options(t, out) = RC.pipeline_options(merge(t, Dict{String, Any}("io" => merge(t["io"], Dict{String, Any}("out" => out)))))
-        opts = run_options(table, joinpath(dir, "start"))
-        nodes(s) = Matrix{Float64}(VrtkCore.control_points(s.camera.vignetting)); sh(s) = Matrix{Float64}(VrtkCore.coefficients(s.light))
+        with_out(t, out) = merge(t, Dict{String, Any}("io" => merge(t["io"], Dict{String, Any}("out" => out))))
+        calibration(t, out) = RC.read_calibration(with_out(t, out))          # (run, settings, algorithm, stops)
+        run, settings, alg, _ = calibration(table, joinpath(dir, "start"))
+        radiometry = alg.refinement.radiometry                               # the start's closed-form algorithm (`[sweep] radiometry`)
+        nodes(θ) = Matrix{Float64}(VrtkCore.control_points(θ.camera.vignetting)); sh(θ) = Matrix{Float64}(VrtkCore.coefficients(θ.light))
         geometry(files) = RC.StartGeometry(glens, poses, [detections(k) for k in 1:2], board; names = basename.(files), init_region = VgtkCore.Rect2{Float64}(0, 0, W, H))
-        started(o, files) = RC.start_calibration(geometry(files), files; options = o, device = RC.KernelAbstractions.CPU())
+        function started(t, out, files)                                      # the start (`init`'s started problem): its data f and parameters θ
+            r, st, a, _ = calibration(t, out)
+            p = VgtkCore.init(VgtkCore.EstimationProblem(RC.CalibrationEstimate, RC.CalibrationPhotographs(geometry(files), files; run = r, settings = st,
+                                                                                                         device = VgtkCore.KA.CPU())), a).cache.prob
+            return p.f, p.u0
+        end
         # the photographs: rendered through the START's own camera (its focus plane and aperture, V flat), poses, masks and quadrature
         # with the truth's material, so the start's model holds them exactly at the truth. A first start, on stand-in photographs
         # of the scene, gives that camera
-        focus = RC.Focus(RC.FocusSpline(VgtkCore.grid_nodes(3, VgtkCore.Rect(0, 0, W, H))), fill(1 / 1.5, 9))
+        focus = VrtkCore.Focus(VrtkCore.FocusSpline(VgtkCore.grid_nodes(3, VgtkCore.Rect(0, 0, W, H))), fill(1 / 1.5, 9))
         camera0 = RC.RadiometricCameraModel(glens, focus, 0.0386, RC.gauge_center_value(VrtkCore.TensorProductVignetting((4, 4), VgtkCore.Rect(0, 0, W, H); degree = 2)))
         rs = RC.RenderSettings(; n_𝐩 = 2, n_ρ = 2, n_φ = 6, N = 4)
-        b = RC.𝔟(board); light0 = EnvironmentLight(SphericalHarmonicMap(a, 2), b, RC.sphere_radius(b, [p.t for p in poses]))
+        b = VgtkCore.centroid(board); light0 = EnvironmentLight(SphericalHarmonicMap(a, 2), b, RC.sphere_radius(b, [p.t for p in poses]))
         standin = [joinpath(dir, "standin", "V0$k.png") for k in 1:2]; mkpath(dirname(first(standin)))
-        save_photos(standin, [RC.render_view(k, camera0, poses[k], mat, light0, board, rs, RC.compute_mask(camera0, poses[k], board, rs; δ = 0.02, backend = RC.KernelAbstractions.CPU())) for k in 1:2])
-        s0 = started(run_options(table, joinpath(dir, "standin_start")), standin)
-        v0 = s0.camera.vignetting
-        camera = VrtkCore.with_vignetting(s0.camera, VrtkCore.with_control_points(v0, ones(size(VrtkCore.control_points(v0)))))
+        save_photos(standin, [RC.render_view(k, camera0, poses[k], mat, light0, board, rs, RC.compute_mask(camera0, poses[k], board, rs; δ = 0.02, backend = VgtkCore.KA.CPU())) for k in 1:2])
+        f0, θ0 = started(table, joinpath(dir, "standin_start"), standin)
+        v0 = θ0.camera.vignetting
+        camera = VrtkCore.with_vignetting(θ0.camera, VrtkCore.with_control_points(v0, ones(size(VrtkCore.control_points(v0)))))
         photos = [joinpath(dir, "V0$k.png") for k in 1:2]
-        save_photos(photos, [RC.render_view(k, camera, s0.poses[k], mat, VrtkCore.with_coefficients(s0.light, a), s0.board, s0.settings, s0.masks[k]) for k in 1:2])
-        s = started(opts, photos)
-        @test s.masks == s0.masks
-        own = s.start.costs; μ_own = s.start.μ_lin; P_own = nodes(s); a_own = sh(s)
+        save_photos(photos, [RC.render_view(k, camera, θ0.poses[k], mat, VrtkCore.with_coefficients(θ0.light, a), VrtkCore.with_state(f0.board, θ0.surface),
+                                            f0.settings, f0.masks[k]) for k in 1:2])
+        f, θ = started(table, joinpath(dir, "start"), photos)
+        @test f.masks == f0.masks
+        own = f.start.costs; μ_own = f.start.μ_lin; P_own = nodes(θ); a_own = sh(θ)
 
         @testset "a candidate's solves are the start's own: at the start's material, the start's state and costs" begin
-            r = material_sweep!(s, opts, (; alpha_ink = 0.3, alpha_noink = 0.2, eta_ink = 1.5, eta_noink = 1.6))
+            r = material_sweep!(f, θ, settings, radiometry, (; alpha_ink = 0.3, alpha_noink = 0.2, eta_ink = 1.5, eta_noink = 1.6))
             @test collect(r.costs.init) ≈ collect(own.init) rtol = 1e-10
             @test collect(r.costs.linear) ≈ collect(own.linear) rtol = 1e-10
             @test r.mu ≈ μ_own rtol = 1e-10
-            @test nodes(s) ≈ P_own rtol = 1e-10
-            @test sh(s) ≈ a_own rtol = 1e-10
+            @test nodes(θ) ≈ P_own rtol = 1e-10
+            @test sh(θ) ≈ a_own rtol = 1e-10
             @test r.costs.linear[1] <= r.costs.init[1] && isempty(r.vignetting_gcv)   # exact least squares on the same pixels: the cost cannot rise
             # the state a candidate is solved from is not read: from another material's solved state, the same result
-            material_sweep!(s, opts, truth)
-            r2 = material_sweep!(s, opts, (; alpha_ink = 0.3, alpha_noink = 0.2, eta_ink = 1.5, eta_noink = 1.6))
+            material_sweep!(f, θ, settings, radiometry, truth)
+            r2 = material_sweep!(f, θ, settings, radiometry, (; alpha_ink = 0.3, alpha_noink = 0.2, eta_ink = 1.5, eta_noink = 1.6))
             @test collect(r2.costs.linear) ≈ collect(own.linear) rtol = 1e-10
             @test r2.mu ≈ μ_own rtol = 1e-10
-            @test nodes(s) ≈ P_own rtol = 1e-10
+            @test nodes(θ) ≈ P_own rtol = 1e-10
         end
 
         log = IOBuffer()
-        result = material_grid_search!(s, opts, grid; io = log)
+        result = material_grid_search!(f, θ, settings, radiometry, grid; io = log)
         chosen = result.candidates[result.chosen]
         @testset "the search: every candidate in its order, the lowest cost kept — the material the photographs were rendered with" begin
             @test [(; c.alpha_ink, c.alpha_noink, c.eta_ink, c.eta_noink) for c in result.candidates] == candidates
@@ -242,24 +252,25 @@ end
                                      rel_rms_init = own.init[2], cost = own.linear[1], rel_rms = own.linear[2])
             @test chosen.cost < result.start.cost
             # the state is left at the chosen candidate, and its start's record of the costs and μ is the candidate's
-            @test (s.mat.roughness_ink, s.mat.roughness_paper, s.mat.diffuse_weight) == (truth.alpha_ink, truth.alpha_noink, chosen.mu)
-            @test s.start.costs.linear == (chosen.cost, chosen.rel_rms) && s.start.costs.init == (chosen.cost_init, chosen.rel_rms_init) && s.start.μ_lin == chosen.mu
-            @test first(VgtkCore.cost(s)) ≈ chosen.cost rtol = 1e-10
+            @test (θ.mat.roughness_ink, θ.mat.roughness_paper, θ.mat.diffuse_weight) == (truth.alpha_ink, truth.alpha_noink, chosen.mu)
+            @test f.start.costs.linear == (chosen.cost, chosen.rel_rms) && f.start.costs.init == (chosen.cost_init, chosen.rel_rms_init) && f.start.μ_lin == chosen.mu
+            @test first(VgtkCore.cost(f, θ)) ≈ chosen.cost rtol = 1e-10
             out = String(take!(log))
             @test occursin("material grid: 16 candidates", out) && count("  *\n", out) >= 1 && occursin("material start: candidate $(result.chosen),", out)
         end
 
-        chosen_options = material_start_options(opts, chosen)
+        chosen_settings = material_start_settings(table, chosen)
         @testset "the chosen material's start: what the start computes for that material" begin
-            @test chosen_options.material.alpha_ink === truth.alpha_ink && chosen_options.material.eta_noink === truth.eta_noink
-            @test chosen_options.material.mu == μ && chosen_options.rendering == opts.rendering && chosen_options.masks == opts.masks   # μ and all else: the case's
-            s1 = started(run_options(RC.config_dict(chosen_options), joinpath(dir, "start_chosen")), photos)
-            @test collect(s1.start.costs.linear) ≈ collect(s.start.costs.linear) rtol = 1e-10
-            @test collect(s1.start.costs.init) ≈ collect(s.start.costs.init) rtol = 1e-10
-            @test s1.start.μ_lin ≈ s.start.μ_lin rtol = 1e-10
-            @test nodes(s1) ≈ nodes(s) rtol = 1e-10
-            @test sh(s1) ≈ sh(s) rtol = 1e-10
-            @test s1.masks == s.masks
+            @test chosen_settings.material.alpha_ink === truth.alpha_ink && chosen_settings.material.eta_noink === truth.eta_noink
+            @test chosen_settings.material.mu == μ && chosen_settings.rendering == settings.rendering && chosen_settings.masks == settings.masks   # μ and all else: the case's
+            f1, θ1 = started(with_material_start(table, Dict{String, Any}(k => getproperty(chosen, Symbol(k)) for k in MATERIAL_START_KEYS)),
+                             joinpath(dir, "start_chosen"), photos)
+            @test collect(f1.start.costs.linear) ≈ collect(f.start.costs.linear) rtol = 1e-10
+            @test collect(f1.start.costs.init) ≈ collect(f.start.costs.init) rtol = 1e-10
+            @test f1.start.μ_lin ≈ f.start.μ_lin rtol = 1e-10
+            @test nodes(θ1) ≈ nodes(θ) rtol = 1e-10
+            @test sh(θ1) ≈ sh(θ) rtol = 1e-10
+            @test f1.masks == f.masks
         end
 
         @testset "the stage's records: material_grid.json and the start record of the chosen material" begin
@@ -276,25 +287,27 @@ end
             t2 = with_material_start(full, gdir)
             @test all(k -> t2["material"][k] === getproperty(truth, Symbol(k)), MATERIAL_START_KEYS) && t2["material"]["mu"] == μ
             @test full["material"]["alpha_ink"] == 0.3 && delete!(deepcopy(t2), "material") == delete!(deepcopy(full), "material")   # a copy; nothing else moved
-            RC.save_calibration_start(gdir, s; options = chosen_options)
+            f.calibration_settings = chosen_settings                 # the stage's child: the record keyed by the chosen α and η
+            RC.save_calibration_start(gdir, f, θ; run)
             st = RC.load_refinement_start(gdir)
-            @test st.costs == s.start.costs && st.μ_lin == chosen.mu && st.masks == s.masks
-            @test st.options == RC.start_options(chosen_options) && st.options.material.alpha_noink === truth.alpha_noink
+            @test st.costs == f.start.costs && st.μ_lin == chosen.mu && st.masks == f.masks
+            @test st.options == RC.start_options(run, chosen_settings) && last(st.options).material.alpha_noink === truth.alpha_noink
             m = RC.material(st.state.target.radiometry)
             @test (m.roughness_ink, m.roughness_paper, m.diffuse_weight) == (truth.alpha_ink, truth.alpha_noink, chosen.mu)
             # bin/refine.jl's check of a start: the refinement's table at the chosen material is this record's; the case's own is refused
-            @test RC.check_start_options(st, run_options(t2, joinpath(dir, "refine"))) === nothing
-            e = try RC.check_start_options(st, run_options(full, joinpath(dir, "refine"))); nothing catch err; err end
+            @test RC.check_start_options(st, calibration(t2, joinpath(dir, "refine"))[1:2]...) === nothing
+            e = try RC.check_start_options(st, calibration(full, joinpath(dir, "refine"))[1:2]...); nothing catch err; err end
             @test e isa ArgumentError && occursin("material.alpha_ink", e.msg) && occursin("other start options", e.msg)
+            f.calibration_settings = settings
         end
 
         @testset "the candidates in parts: the parts' rows are the search's, and the search from them is the search" begin
-            s2 = started(opts, photos)                               # the start again, as the stage's child loads it for every part
-            @test s2.start.costs == own && s2.start.μ_lin == μ_own
+            f2, θ2 = started(table, joinpath(dir, "start"), photos)  # the start again, as the stage's child loads it for every part
+            @test f2.start.costs == own && f2.start.μ_lin == μ_own
             pdirs = [joinpath(dir, "part_$k") for k in 1:3]; foreach(mkpath, pdirs)
             for k in 1:3
                 ix = part_candidates(length(candidates), k, 3)
-                swept = material_sweeps!(s2, opts, candidates, ix; io = devnull)
+                swept = material_sweeps!(f2, θ2, settings, radiometry, candidates, ix; io = devnull)
                 @test swept.rows == result.candidates[ix]            # number for number, whatever was solved before: what the split rests on
                 @test swept.best.index == ix[argmin([r.cost for r in swept.rows])]
                 path = write_material_grid_part(pdirs[k], grid, k, 3, ix, swept.rows)
@@ -303,35 +316,41 @@ end
                 @test (rec["part"], rec["parts"]) == (k, 3) && rec["grid"]["eta_cells"] == 2 && [c["index"] for c in rec["candidates"]] == collect(ix)
                 @test rec["candidates"][1]["cost"] == swept.rows[1].cost && rec["candidates"][end]["alpha_ink"] == candidates[last(ix)].alpha_ink
             end
-            @test s2.start.costs == own                              # a part's solves leave the start's record of its costs alone
+            @test f2.start.costs == own                              # a part's solves leave the start's record of its costs alone
             rows = read_material_grid_parts(pdirs, grid)
             @test rows == result.candidates && rows isa Vector{NamedTuple} && keys(first(rows)) == keys(first(result.candidates))
             @test lowest_cost(rows) == result.chosen
             log2 = IOBuffer()
-            r2 = material_grid_search!(s2, opts, grid; io = log2, rows)
+            r2 = material_grid_search!(f2, θ2, settings, radiometry, grid; io = log2, rows)
             @test r2 == result                                       # the stage's record: the start's row, every candidate's, the chosen one
             material(x) = (x.mat.roughness_ink, x.mat.roughness_paper, x.mat.refractive_index_ink, x.mat.refractive_index_paper, x.mat.diffuse_weight)
-            @test material(s2) == material(s) && nodes(s2) == nodes(s) && sh(s2) == sh(s)   # the state the start record holds: the search's
-            @test s2.start.costs == s.start.costs && s2.start.μ_lin == s.start.μ_lin
+            @test material(θ2) == material(θ) && nodes(θ2) == nodes(θ) && sh(θ2) == sh(θ)   # the state the start record holds: the search's
+            @test f2.start.costs == f.start.costs && f2.start.μ_lin == f.start.μ_lin
             out = String(take!(log2))
             @test occursin("the solves run at the chosen candidate alone", out) && count("  *\n", out) == 1 && occursin("material start: candidate $(result.chosen),", out)
             # what the parts' records refuse: a part missing, a part twice, the parts of another grid
-            msg(f) = try f(); "" catch err; err isa ArgumentError ? err.msg : rethrow() end
+            msg(g) = try g(); "" catch err; err isa ArgumentError ? err.msg : rethrow() end
             @test occursin("hold no row of the candidates 3, 6, 9, 12, 15", msg(() -> read_material_grid_parts(pdirs[1:2], grid)))
             @test occursin("has a row of another part already", msg(() -> read_material_grid_parts([pdirs; pdirs[2]], grid)))
             @test occursin("is not a candidate of this grid", msg(() -> read_material_grid_parts(pdirs, merge(grid, Dict{String, Any}("alpha_cells" => 3)))))
             # what the search refuses: rows that are not this start's solves (the chosen one's cost, one unit in the last place off), too few rows
             off = [i == result.chosen ? (; r..., cost = prevfloat(r.cost)) : r for (i, r) in enumerate(rows)]
-            @test occursin("candidate $(result.chosen)'s solves give", msg(() -> material_grid_search!(s2, opts, grid; io = devnull, rows = off)))
-            @test occursin("15 rows for its 16 candidates", msg(() -> material_grid_search!(s2, opts, grid; io = devnull, rows = rows[1:15])))
+            @test occursin("candidate $(result.chosen)'s solves give", msg(() -> material_grid_search!(f2, θ2, settings, radiometry, grid; io = devnull, rows = off)))
+            @test occursin("15 rows for its 16 candidates", msg(() -> material_grid_search!(f2, θ2, settings, radiometry, grid; io = devnull, rows = rows[1:15])))
         end
 
-        @testset "a start whose grid smoothness weight was chosen by GCV is refused" begin
-            s.start = (; s.start..., grid_gcv = (; β = 0.1))
-            e = try material_grid_search!(s, opts, grid; io = devnull); nothing catch err; err end
+        @testset "a start the stage cannot search from is refused: a grid smoothness weight by GCV, a vignetting smoothness" begin
+            @test refuse_unsearchable_start(f, table) === nothing
+            meta = f.start
+            f.start = (; meta..., grid_gcv = (; β = 0.1))
+            e = try refuse_unsearchable_start(f, table); nothing catch err; err end
             @test e isa ArgumentError && occursin("GCV", e.msg)
-            e = try material_sweeps!(s, opts, candidates, 1:1; io = devnull); nothing catch err; err end   # a part of the candidates: before its solves
-            @test e isa ArgumentError && occursin("GCV", e.msg)
+            f.start = meta
+            t3 = merge(table, Dict{String, Any}("vignetting" => Dict{String, Any}("smoothness" => Dict{String, Any}("type" => "pspline", "order" => 3, "weight" => 0.1))))
+            e = try refuse_unsearchable_start(f, t3); nothing catch err; err end
+            @test e isa ArgumentError && occursin("vignetting.smoothness", e.msg)
+            t4 = merge(table, Dict{String, Any}("vignetting" => Dict{String, Any}("smoothness" => Dict{String, Any}("type" => "pspline", "order" => 3, "weight" => 0.0))))
+            @test refuse_unsearchable_start(f, t4) === nothing
         end
     end
 end

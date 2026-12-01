@@ -23,7 +23,7 @@ using DrWatson
 include(srcdir("experiments.jl"))
 include(srcdir("drivers.jl"))
 include(srcdir("panorama_example.jl"))                                        # the sweeps' configs the lenses' configs read (panorama_vignetting_product)
-include(srcdir("radiometric_refinement.jl"))                                  # the refinement configs they read (refine_product)
+include(srcdir("radiometric_refinement.jl"))                                  # the refinement configs they read (refinement_product)
 include(srcdir("panorama_stitching.jl"))                                      # the lenses' configs and their panoramas products
 include(srcdir("panorama_figure.jl"))
 include(srcdir("paper_figures", "PaperFigures.jl"))                           # the figure's PGFPlots text (its generator: panoramas.jl there)

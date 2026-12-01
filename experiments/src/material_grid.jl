@@ -95,30 +95,32 @@ function material_candidates(grid::AbstractDict)
 end
 
 """
-    material_sweep!(s, opts, candidate) -> (; costs, mu, vignetting_gcv)
+    material_sweep!(f, θ, settings, radiometry, candidate) -> (; costs, mu, vignetting_gcv)
 
 The start's own closed-form solves at the material `candidate` (RadiometricCamera's start, start/prepare.jl: the same solves with
-the same settings on the same pixels): the state's α and η set to the candidate's and μ to the options' start (`material.mu`), V
-flat, the parts rendered once, the lighting solved with V ≡ 1 (`costs.init`), then one sweep of the lighting, the vignetting and μ
-(`costs.linear`; μ held when the options fix the material). The lighting solve is a full linear solve, so the lighting the state
-came with is not read. Each cost is the package's `(½ Σ r², relative RMS)` of the state's pixels (Core's `cost`); `mu` the solved μ;
-`vignetting_gcv` the vignetting smoothness's selection when its weight is chosen by GCV. The state is left at the solved lighting,
-vignetting and μ.
+the same algorithms on the same pixels) on the started data `f` and parameters `θ` (`load_calibration_start`'s `RefineProblem(f, u0)`)
+of the calibration settings `settings`: θ's α and η set to the candidate's and μ to the settings' start (`material.mu`), V flat, the
+parts rendered once (`all_parts!`), the lighting solved with V ≡ 1 (`RadiometryBlockDescent` on the lighting alone: `costs.init`),
+then one sweep of `radiometry` — the calibration's closed-form algorithm, `[sweep] radiometry` — over the lighting, the vignetting
+and μ (`costs.linear`; μ held when the settings fix the material), each the solve of `RefineProblem(RadiometryData(f, parts), θ,
+blocks)`. The lighting solve is a full linear solve, so the lighting θ came with is not read. Each cost is the package's `(½ Σ r²,
+relative RMS)` on f's pixels (Core's `cost`); `mu` the solved μ; `vignetting_gcv` the vignetting smoothness's GCV selections of the
+sweep (its FitResult's `metadata.gcv`). θ is left at the solved lighting, vignetting and μ.
 """
-function material_sweep!(s::RadiometricCamera.CalibrationState, opts::RadiometricCamera.PipelineOptions, candidate)
-    s.mat = VrtkCore.Material(; roughness_ink = candidate.alpha_ink, roughness_paper = candidate.alpha_noink, refractive_index_ink = candidate.eta_ink,
-                              refractive_index_paper = candidate.eta_noink, diffuse_weight = opts.material.mu)
-    v = s.camera.vignetting
-    RadiometricCamera.set_vignetting!(s, VrtkCore.with_control_points(v, ones(size(VrtkCore.control_points(v)))))
-    parts = RadiometricCamera.all_parts(s)
-    RadiometricCamera.solve_linear_blocks!(s; parts, light = true, vignetting = false, mu = false)
-    init = VgtkCore.cost(s)
-    gcv = NamedTuple[]
-    RadiometricCamera.solve_linear_blocks!(s; parts, light = true, vignetting = true, mu = !("material" in opts.fixed), joint = opts.sweep.joint,
-                                           vignetting_smoothness = RadiometricCamera.smoothness_weight(opts.vignetting.smoothness), gcv_record = gcv)
-    parts = nothing; GC.gc()                                   # a candidate's parts are released before the next one's are rendered
-    linear = VgtkCore.cost(s)
-    return (; costs = (; init, linear), mu = s.mat.diffuse_weight, vignetting_gcv = gcv)
+function material_sweep!(f::RadiometricCamera.CalibrationData, θ::RadiometricCamera.CalibrationParameters, settings::RadiometricCamera.CalibrationSettings,
+                         radiometry, candidate)
+    θ.mat = VrtkCore.Material(; roughness_ink = candidate.alpha_ink, roughness_paper = candidate.alpha_noink, refractive_index_ink = candidate.eta_ink,
+                              refractive_index_paper = candidate.eta_noink, diffuse_weight = settings.material.mu)
+    v = θ.camera.vignetting
+    RadiometricCamera.set_vignetting!(θ, VrtkCore.with_control_points(v, ones(size(VrtkCore.control_points(v)))))
+    parts = RadiometricCamera.all_parts!(f, θ)
+    data = RadiometricCamera.RadiometryData(f, parts)
+    VgtkCore.solve(VgtkCore.RefineProblem(data, θ, (; light = true, vignetting = false, mu = false)), RadiometricCamera.RadiometryBlockDescent())
+    init = VgtkCore.cost(f, θ)
+    r = VgtkCore.solve(VgtkCore.RefineProblem(data, θ, (; light = true, vignetting = true, mu = !("material" in settings.fixed))), radiometry)
+    data = parts = nothing; GC.gc()                            # a candidate's parts are released before the next one's are rendered
+    linear = VgtkCore.cost(f, θ)
+    return (; costs = (; init, linear), mu = θ.mat.diffuse_weight, vignetting_gcv = NamedTuple[r.metadata.gcv...])
 end
 
 """A candidate's row in the stage's records: its α and η, the solved μ, and the cost and relative RMS after the lighting solve
@@ -134,29 +136,37 @@ function lowest_cost(rows)
     return best
 end
 
-"""A start whose grid smoothness weight was chosen by GCV is refused (an `ArgumentError`): that choice was made on the linearization
-at the start's own material, and the stage does not make it again."""
-refuse_gcv_start(s::RadiometricCamera.CalibrationState) = s.start.grid_gcv === nothing ||
-    throw(ArgumentError("the material grid: this start chose its grid smoothness weight by GCV on the linearization at its own material " *
-                        "(grid.smoothness weight = \"gcv\"), which another material start changes: state the weight"))
+"""A start the stage cannot search from is refused (an `ArgumentError`): one whose grid smoothness weight was chosen by GCV (that
+choice was made on the linearization at the start's own material, and the stage does not make it again), and a `[pipeline]` table
+`table` whose vignetting smoothness has a weight (the start's closed-form solves run the configured radiometry with that weight, which
+the stage does not schedule: the configs of record state none)."""
+function refuse_unsearchable_start(f::RadiometricCamera.CalibrationData, table::AbstractDict)
+    f.start.grid_gcv === nothing ||
+        throw(ArgumentError("the material grid: this start chose its grid smoothness weight by GCV on the linearization at its own material " *
+                            "(grid.smoothness weight = \"gcv\"), which another material start changes: state the weight"))
+    sm = get(get(table, "vignetting", Dict{String, Any}()), "smoothness", nothing)
+    sm === nothing || sm == "none" || (sm isa AbstractDict && get(sm, "weight", 0.0) == 0) ||
+        throw(ArgumentError("the material grid: [pipeline] vignetting.smoothness $(repr(sm)): the stage runs the start's closed-form solves without a vignetting smoothness"))
+    return nothing
+end
 
 """
-    material_sweeps!(s, opts, candidates, indices; io = stdout) -> (; rows, best)
+    material_sweeps!(f, θ, settings, radiometry, candidates, indices; io = stdout) -> (; rows, best)
 
 [`material_sweep!`](@ref) at the candidates `indices` of `candidates`, in that order: `rows`, a row each (`candidate_row`), and
-`best`, the one of the lowest cost after its sweep (of equal ones the first) as its solves left the state — its index, its sweep,
-the material, the lighting and the vignetting — or `nothing` when no cost is finite. A line per candidate, with its seconds, goes
-to `io`. A start whose grid smoothness weight was chosen by GCV is refused (`refuse_gcv_start`).
+`best`, the one of the lowest cost after its sweep (of equal ones the first) as its solves left θ — its index, its sweep, the
+material, the lighting and the vignetting — or `nothing` when no cost is finite. A line per candidate, with its seconds, goes to
+`io`.
 """
-function material_sweeps!(s::RadiometricCamera.CalibrationState, opts::RadiometricCamera.PipelineOptions, candidates, indices; io::IO = stdout)
-    refuse_gcv_start(s)
+function material_sweeps!(f::RadiometricCamera.CalibrationData, θ::RadiometricCamera.CalibrationParameters, settings::RadiometricCamera.CalibrationSettings,
+                          radiometry, candidates, indices; io::IO = stdout)
     rows = NamedTuple[]; best = nothing
     for i in indices
         c = candidates[i]; t = time()
-        r = material_sweep!(s, opts, c)
+        r = material_sweep!(f, θ, settings, radiometry, c)
         push!(rows, candidate_row(c, r.mu, r.costs.init..., r.costs.linear...))
         lowest = isfinite(r.costs.linear[1]) && (best === nothing || r.costs.linear[1] < best.sweep.costs.linear[1])
-        lowest && (best = (; index = i, sweep = r, material = s.mat, light = s.light, vignetting = s.camera.vignetting))
+        lowest && (best = (; index = i, sweep = r, material = θ.mat, light = θ.light, vignetting = θ.camera.vignetting))
         @printf(io, "%4d/%d  α %.4f / %.4f  η %.4f / %.4f  μ %.4f  rel-RMS %.5f (lighting alone %.5f)  cost %.6e  (%.1f s)%s\n", i, length(candidates),
                 c.alpha_ink, c.alpha_noink, c.eta_ink, c.eta_noink, r.mu, r.costs.linear[2], r.costs.init[2], r.costs.linear[1], time() - t, lowest ? "  *" : ""); flush(io)
     end
@@ -164,40 +174,39 @@ function material_sweeps!(s::RadiometricCamera.CalibrationState, opts::Radiometr
 end
 
 """
-    material_grid_search!(s, opts, grid; io = stdout, rows = nothing) -> (; start, candidates, chosen)
+    material_grid_search!(f, θ, settings, radiometry, grid; io = stdout, rows = nothing) -> (; start, candidates, chosen)
 
-The material start of the started state `s` (a start record's, `load_calibration_start`, of the start options `opts`) on the
-`[material_grid]` table `grid`: [`material_sweep!`](@ref) at every candidate (`material_candidates`), and the candidate of the
-lowest cost after its sweep kept — the state left at its material, lighting, vignetting and μ, and the state's record of its start
-(`s.start`: the costs and μ a start record states) the chosen candidate's. Returns the stage's record: `start`, the material the
-start record was computed at with its costs (the config's own `[material]`, for comparison); `candidates`, a row each in their
-order; `chosen`, the kept row's index. A line per candidate, with its seconds, goes to `io`.
+The material start of the started data `f` and parameters `θ` (a start record's, `load_calibration_start`, of the calibration
+settings `settings`; `radiometry` the calibration's closed-form algorithm) on the `[material_grid]` table `grid`:
+[`material_sweep!`](@ref) at every candidate (`material_candidates`), and the candidate of the lowest cost after its sweep kept — θ
+left at its material, lighting, vignetting and μ, and f's record of its start (`f.start`: the costs and μ a start record states) the
+chosen candidate's. Returns the stage's record: `start`, the material the start record was computed at with its costs (the
+settings' own `[material]`, for comparison); `candidates`, a row each in their order; `chosen`, the kept row's index. A line per
+candidate, with its seconds, goes to `io`.
 
 With `rows`, every candidate's row as its part computed it (`read_material_grid_parts`), no candidate is solved but the chosen
 one (`lowest_cost`), whose solves leave the state the start record holds: its row must be the given one number for number (the
 solves read nothing of the state they start from), an `ArgumentError` naming both otherwise — rows of another start, or of
 another machine's arithmetic, are not this search's.
-
-A start whose grid smoothness weight was chosen by GCV is refused (`refuse_gcv_start`).
 """
-function material_grid_search!(s::RadiometricCamera.CalibrationState, opts::RadiometricCamera.PipelineOptions, grid::AbstractDict; io::IO = stdout, rows = nothing)
-    refuse_gcv_start(s)
-    meta = s.start
-    m = opts.material
+function material_grid_search!(f::RadiometricCamera.CalibrationData, θ::RadiometricCamera.CalibrationParameters, settings::RadiometricCamera.CalibrationSettings,
+                               radiometry, grid::AbstractDict; io::IO = stdout, rows = nothing)
+    meta = f.start
+    m = settings.material
     start = (; alpha_ink = m.alpha_ink, alpha_noink = m.alpha_noink, eta_ink = m.eta_ink, eta_noink = m.eta_noink, mu = meta.μ_lin,
                cost_init = meta.costs.init[1], rel_rms_init = meta.costs.init[2], cost = meta.costs.linear[1], rel_rms = meta.costs.linear[2])
     candidates = material_candidates(grid)
     @printf(io, "material grid: %d candidates (α %s; η %s) on %d samples of %d views; the start's own material α %g / %g, η %g / %g: rel-RMS %.5f\n",
             length(candidates), join(cell_midpoints(grid["alpha_range"], grid["alpha_cells"]), ", "), join(cell_midpoints(grid["eta_range"], grid["eta_cells"]), ", "),
-            sum(length, s.px), length(s.px), m.alpha_ink, m.alpha_noink, m.eta_ink, m.eta_noink, start.rel_rms); flush(io)
+            sum(length, f.px), length(f.px), m.alpha_ink, m.alpha_noink, m.eta_ink, m.eta_noink, start.rel_rms); flush(io)
     if rows === nothing
-        (; rows, best) = material_sweeps!(s, opts, candidates, eachindex(candidates); io)
+        (; rows, best) = material_sweeps!(f, θ, settings, radiometry, candidates, eachindex(candidates); io)
     else
         length(rows) == length(candidates) || throw(ArgumentError("the material grid: $(length(rows)) rows for its $(length(candidates)) candidates"))
         i = lowest_cost(rows); best = nothing
         if i !== nothing
             println(io, "the candidates' rows are their parts': the solves run at the chosen candidate alone"); flush(io)
-            swept = material_sweeps!(s, opts, candidates, i:i; io)
+            swept = material_sweeps!(f, θ, settings, radiometry, candidates, i:i; io)
             only(swept.rows) == rows[i] ||
                 throw(ArgumentError("the material grid: candidate $i's solves give $(only(swept.rows)), its part's row is $(rows[i]): the parts are not " *
                                     "this start's solves on this machine (produce the stage without --grid-parts)"))
@@ -205,9 +214,9 @@ function material_grid_search!(s::RadiometricCamera.CalibrationState, opts::Radi
         end
     end
     best === nothing && error("the material grid: no candidate of $(length(candidates)) has a finite cost")
-    s.mat = best.material; s.light = best.light
-    RadiometricCamera.set_vignetting!(s, best.vignetting)
-    s.start = (; meta..., costs = best.sweep.costs, μ_lin = best.sweep.mu, vignetting_gcv = best.sweep.vignetting_gcv)
+    θ.mat = best.material; θ.light = best.light
+    RadiometricCamera.set_vignetting!(θ, best.vignetting)
+    f.start = (; meta..., costs = best.sweep.costs, μ_lin = best.sweep.mu, vignetting_gcv = best.sweep.vignetting_gcv)
     c = rows[best.index]
     @printf(io, "material start: candidate %d, α %.4f / %.4f, η %.4f / %.4f, μ %.4f: rel-RMS %.5f (the start's own material: %.5f)\n", best.index,
             c.alpha_ink, c.alpha_noink, c.eta_ink, c.eta_noink, c.mu, c.rel_rms, start.rel_rms); flush(io)
@@ -215,17 +224,14 @@ function material_grid_search!(s::RadiometricCamera.CalibrationState, opts::Radi
 end
 
 """
-    material_start_options(opts, candidate) -> PipelineOptions
+    material_start_settings(table, candidate) -> CalibrationSettings
 
-The options `opts` with the candidate's α and η as their `[material]` start (`MATERIAL_START_KEYS`): the start options of the
-stage's start record, and what the refinement from it runs on (`with_material_start`). μ stays the options': the value the
-closed-form solves start from.
+The calibration settings of the `[pipeline]` table `table` with the candidate's α and η as their `[material]` start
+(`MATERIAL_START_KEYS`; `with_material_start`'s table, read by `pipeline_options`): the settings of the stage's start record, and
+what the refinement from it runs on. μ stays the table's: the value the closed-form solves start from.
 """
-function material_start_options(opts::RadiometricCamera.PipelineOptions, candidate)
-    d = RadiometricCamera.config_dict(opts)
-    d["material"] = merge(d["material"], Dict{String, Any}(k => Float64(getproperty(candidate, Symbol(k))) for k in MATERIAL_START_KEYS))
-    return pipeline_options(d)
-end
+material_start_settings(table::AbstractDict, candidate) =
+    last(pipeline_options(with_material_start(table, Dict{String, Any}(k => getproperty(candidate, Symbol(k)) for k in MATERIAL_START_KEYS))))
 
 "The stage's record in its product `dir`: the grid, the start's own material and costs, every candidate's and the chosen one."
 material_grid_record(dir::AbstractString) = joinpath(dir, "material_grid.json")
@@ -314,14 +320,15 @@ end
 
 """
     with_material_start(table, dir) -> Dict
+    with_material_start(table, chosen::AbstractDict) -> Dict
 
-The `[pipeline]` table `table` with the α and η that the material grid's product `dir` chose (its record's `chosen`) as its
-`[material]` start: the table of a refinement from that product. Its start options are then the product's start record's
-(RadiometricCamera refuses a start of other options), and the refinement's records state the material it started from. μ stays the
-table's, as in the record: the value the closed-form solves start from.
+The `[pipeline]` table `table` with the α and η that the material grid's product `dir` chose (its record's `chosen`; or the
+`chosen` α and η given) as its `[material]` start: the table of a refinement from that product. Its start options are then the
+product's start record's (RadiometricCamera refuses a start of other options), and the refinement's records state the material it
+started from. μ stays the table's, as in the record: the value the closed-form solves start from.
 """
-function with_material_start(table::AbstractDict, dir::AbstractString)
-    chosen = VgtkIO.read_record(material_grid_record(dir))["chosen"]
+with_material_start(table::AbstractDict, dir::AbstractString) = with_material_start(table, VgtkIO.read_record(material_grid_record(dir))["chosen"])
+function with_material_start(table::AbstractDict, chosen::AbstractDict)
     p = deepcopy(Dict{String, Any}(table))
     m = get!(p, "material", Dict{String, Any}())
     foreach(k -> m[k] = Float64(chosen[k]), MATERIAL_START_KEYS)

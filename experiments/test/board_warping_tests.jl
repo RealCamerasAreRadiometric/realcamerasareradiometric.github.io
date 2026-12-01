@@ -79,7 +79,7 @@
     @testset "the product: the supplement's, keyed by its tables and every case's refinement, not by the thread count" begin
         p = board_warping_figures_product(cfg)
         @test p.experiment == "supplement/board_warping" && p.name == "figures" && p.output == "numbers.tex"
-        @test p.record["upstream"] == Dict(c.case => refine_product(rc, c.case).key for c in cases) && length(p.record["upstream"]) == 6
+        @test p.record["upstream"] == Dict(c.case => refinement_product(rc, c.case).key for c in cases) && length(p.record["upstream"]) == 6
         @test !haskey(p.record, "execution")
         @test board_warping_figures_product(load_board_warping_config(edited(identity))).key == p.key          # the config's content, wherever its file lies
         other(f) = (c = deepcopy(cfg); f(c); board_warping_figures_product(c).key)

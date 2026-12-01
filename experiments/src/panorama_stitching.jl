@@ -64,7 +64,7 @@ the maps' cases and states and the keys of the refine products it reads (`up`: `
 panorama_maps_product(cfg::AbstractDict, up) =
     driver_product("evaluate", Dict{String,Any}("experiment" => cfg["experiment"], "evaluate" => cfg["evaluate"],
                                                 "maps" => Dict(m => Dict("case" => t["case"], "state" => t["state"]) for (m, t) in cfg["maps"]),
-                                                "upstream" => Dict(m => refine_product(up.refinement, t["case"]).key for (m, t) in cfg["maps"])); output = "maps.json")
+                                                "upstream" => Dict(m => refinement_product(up.refinement, t["case"]).key for (m, t) in cfg["maps"])); output = "maps.json")
 
 """The panoramas product of a panorama_stitching config (its output panoramas.json; panorama_<candidate>.png per candidate): keyed
 by `[panoramas]`, `[lens]`, `[evaluate]`, the maps' labels and the keys of the two products it reads — the sweep's run

@@ -1185,7 +1185,7 @@ end
 """
     refinement_product(cfg, case) -> Product
 
-The refinement of `[cases.<case>]`: keyed by its refine-only settings (`refine_settings`) and the key of the start record it refines
+The refinement of `[cases.<case>]`: keyed by its refine-only settings (`refinement_settings`) and the key of the start record it refines
 from — a refine-only change re-keys the refinement alone and loads its start. That record is the material grid's of a config that
 states a `[material_grid]` (`material_grid_product`, src/material_grid.jl: keyed by the grid and the key of the case's start), else
 the case's start step (`start_product`, which holds every other setting, its inputs and its views). Its output: the refinement's
@@ -1195,7 +1195,7 @@ function refinement_product(cfg::AbstractDict, case::AbstractString)
     t = cfg["cases"][case]
     up = haskey(cfg, "material_grid") ? Dict{String, Any}("material_grid" => material_grid_product(cfg, case).key) :
                                         Dict{String, Any}("start" => start_product(cfg, case).key)
-    rec = Dict{String,Any}("experiment" => cfg["experiment"], "refine" => Dict(case => refine_settings(t)), "upstream" => up)
+    rec = Dict{String,Any}("experiment" => cfg["experiment"], "refine" => Dict(case => refinement_settings(t)), "upstream" => up)
     return driver_product("refine", rec; output = "parameters.json", experiment = variant_location(cfg, case))
 end
 
@@ -1431,7 +1431,7 @@ end
 """
     run_refine(cfg, case; driver, config_path) -> dir
 
-Stage refine of `[cases.<case>]` on the case's resolved [pipeline] table into its refine product (`refine_product`), produced or
+Stage refine of `[cases.<case>]` on the case's resolved [pipeline] table into its refine product (`refinement_product`), produced or
 loaded. A config that states a `[material_grid]`: bin/refine.jl --start=<the material grid's product> (`material_grid_dir`: its
 start record, produced on demand with the case's start), the table at the α and η the grid chose (`with_material_start`). Any
 other: with its start produced, bin/refine.jl --start=<the start product> (bin/refine.jl refuses a start of other start options);

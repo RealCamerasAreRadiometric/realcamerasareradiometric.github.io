@@ -29,7 +29,7 @@ using DrWatson
 @quickactivate "experiments"
 include(srcdir("experiments.jl"))
 include(srcdir("drivers.jl"))
-include(srcdir("radiometric_refinement.jl"))                                  # the refinement config the sets' cases are cases of (refine_product)
+include(srcdir("radiometric_refinement.jl"))                                  # the refinement config the sets' cases are cases of (refinement_product)
 include(srcdir("paper_figures", "PaperFigures.jl"))                           # the figure's PGFPlots text (its generator: board_warping.jl there)
 include(srcdir("board_warping.jl"))
 
@@ -50,7 +50,7 @@ refine_dir(case) = refinement_upstream(RC_CFG, RC_PATH, case, "refine", "the ref
 figure's files kept in the product (`assets/`) and published to plotsdir() (`produce_figures`); numbers.tex, the output, written last.
 The figure's files name this stage as their generator, and whose generator it runs."""
 figures(p) = produce_figures(p, String[]; driver = DRIVER, config_path = CFG_PATH,
-                             inputs = [product_dir(refine_product(RC_CFG, c.case)) for c in CASES]) do dir
+                             inputs = [product_dir(refinement_product(RC_CFG, c.case)) for c in CASES]) do dir
     board_warping_figure(dir, [(; c..., product = refine_dir(c.case)) for c in CASES], CFG;
                          writer = "experiments/$DRIVER (stage figures; T. Harder's $(replace(CFG["figure"]["drawing"], "-" => "_")).py)")
     Reproduce.write_numbers(joinpath(dir, "numbers.tex"), driver_numbers(CFG_PATH, DRIVER, p.key))   # no number: an empty fragment

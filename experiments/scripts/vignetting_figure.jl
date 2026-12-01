@@ -23,7 +23,7 @@ using DrWatson
 @quickactivate "experiments"
 include(srcdir("experiments.jl"))
 include(srcdir("drivers.jl"))
-include(srcdir("radiometric_refinement.jl"))                                  # the refinement configs the lenses name (refine_product)
+include(srcdir("radiometric_refinement.jl"))                                  # the refinement configs the lenses name (refinement_product)
 include(srcdir("vignetting_figure.jl"))
 include(srcdir("paper_figures", "PaperFigures.jl"))                           # the figure's PGFPlots text (its generator: vignetting.jl there)
 using VisualGeometryToolkitEval.Experiments: run_isolated                     # a missing refinement is produced by its own driver (driver_run)
@@ -37,20 +37,20 @@ const REFINEMENTS = vignetting_refinements(CFG; path = CFG_PATH)
 "The figure's product: keyed by the config's tables, its inputs and the keys of the lenses' refine products (`vignetting_figure_product`)."
 figures_product() = vignetting_figure_product(CFG, REFINEMENTS)
 
-"""Per lens the location of the sensor characterisation record its diffuser photograph is read under: the one its refinement read
-its photographs under (`case_characterisation`: an input of the refinement's config, its sha256 checked; `nothing` for a case
+"""Per lens the location of the sensor characterization record its diffuser photograph is read under: the one its refinement read
+its photographs under (`case_characterization`: an input of the refinement's config, its sha256 checked; `nothing` for a case
 without one)."""
-lens_characterisations() = Dict{String, Union{Nothing, String}}(k => case_characterisation(REFINEMENTS[k].rc, REFINEMENTS[k].case) for k in CFG["figure"]["order"])
+lens_characterizations() = Dict{String, Union{Nothing, String}}(k => case_characterization(REFINEMENTS[k].rc, REFINEMENTS[k].case) for k in CFG["figure"]["order"])
 
 """
-    lens_curves(k, characterisation) -> (; curves, f_mm, f_px, refine_key, photograph)
+    lens_curves(k, characterization) -> (; curves, f_mm, f_px, refine_key, photograph)
 
 The curves of lens `k` (`lens_diagonal`): from the camera record of its refinement — the refine product, produced first when it is
 missing (`refinement_upstream`) — and its one diffuser photograph, read under the sensor record the refinement read its photographs
-under (`characterisation`, its location: `lens_characterisations`). The thin lens model's focal length is the refinement case's own
+under (`characterization`, its location: `lens_characterizations`). The thin lens model's focal length is the refinement case's own
 (`case_focal_length`: `f_mm`, and `f_px` in the camera's pixels).
 """
-function lens_curves(k::AbstractString, characterisation::Union{Nothing, AbstractString})
+function lens_curves(k::AbstractString, characterization::Union{Nothing, AbstractString})
     t = CFG["lenses"][k]; r = REFINEMENTS[k]
     dir = refinement_upstream(r.rc, r.config, r.case, "refine", "[lenses.$k]: the refinement of case $(r.case) of $(r.config)")
     record = joinpath(dir, "radiometric_camera.json")
@@ -58,7 +58,7 @@ function lens_curves(k::AbstractString, characterisation::Union{Nothing, Abstrac
     photograph = diffuser_photograph(config_input(CFG, t["diffuser"]), "[lenses.$k] diffuser $(t["diffuser"])")
     camera = RadiometricCamera.load_radiometric_camera(record)
     focal = case_focal_length(r.rc, r.case, camera)
-    curves = lens_diagonal(camera, photograph, focal.f_px, CFG["diagonal"]; characterisation)
+    curves = lens_diagonal(camera, photograph, focal.f_px, CFG["diagonal"]; characterization)
     println("   $k ($(r.case), $(basename(photograph))): 𝔠 ($(round(curves.centre[1]; digits = 2)), $(round(curves.centre[2]; digits = 2))), " *
             "$(length(curves.t)) samples in [$(round(minimum(curves.t); digits = 1)), $(round(maximum(curves.t); digits = 1))] px, " *
             "$(curves.photosites) green photosites; the thin lens model's focal length $(focal.f_mm) mm = $(round(focal.f_px; digits = 1)) px")
@@ -69,9 +69,9 @@ end
 them by its generator (src/paper_figures/vignetting.jl, with the settings of `[figure]` and `[lenses]`; its files name this stage
 as their generator), kept in the product (`assets/`) and published to plotsdir() (`produce_figures`); numbers.tex, the output,
 written last. What it reads is declared to the product's provenance: the lenses' refine products, the diffuser photographs and
-the sensor characterisation records the photographs are read under."""
+the sensor characterization records the photographs are read under."""
 function figures(p)
-    order = CFG["figure"]["order"]; records = lens_characterisations()
+    order = CFG["figure"]["order"]; records = lens_characterizations()
     inputs = [[product_dir(REFINEMENTS[k].product) for k in order]; require_stage_inputs(CFG, "figures");
               unique(String[records[k] for k in order if records[k] !== nothing])]
     F = CFG["figure"]; L = CFG["lenses"]

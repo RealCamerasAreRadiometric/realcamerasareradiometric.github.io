@@ -33,12 +33,12 @@ sha256 = "6acbb2854905d588095c2c9535c9e36b83346735d3e8ee17ba79127d2291c59d"
 stage = "evaluate"
 provenance = "the OpenCV-5 (Brown–Conrady) fit of the FX3 + Tamron 20 mm to Schöps's Siemens-star detections of the set of 2026-10-27 (vgio/cameras); read as it is, a full-sensor BoundedCamera: the domain of the sweep's fit is the sensor less [example.domain] rim_margin_px"
 
-[inputs.sensor_characterisation]
+[inputs.sensor_characterization]
 tier = "unpublished"
 path = "sensor_characterisation/fx3.sensor_characterisation.gain-exifband-alldarks.json"
 sha256 = "add8fc120b83806d1e70ecf4252a3b0bcf64d9fe007f42886789212f8c155737"
 stage = "evaluate"
-provenance = "the Sony ILME-FX3's sensor characterisation at ISO 100 (vgio/sensor_characterisation), the record the refinements of record read their photographs under ([inputs.fx3_sensor_characterisation] of configs/experiments/radiometric_refinement.toml states how it was made): the sweep's frames are decoded under it — its black, its defects —, as scripts/panorama_stitching.jl requires of the frames the learned V corrects"
+provenance = "the Sony ILME-FX3's sensor characterisation at ISO 100 (vgio/sensor_characterisation), the record the refinements of record read their photographs under ([inputs.fx3_sensor_characterization] of configs/experiments/radiometric_refinement.toml states how it was made): the sweep's frames are decoded under it — its black, its defects —, as scripts/panorama_stitching.jl requires of the frames the learned V corrects"
 
 # ---- the example's chain (PanoramaStitching examples/panorama_vignetting/run.jl), every setting stated -----------------------------
 [example]

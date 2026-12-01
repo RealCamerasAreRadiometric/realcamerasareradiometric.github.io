@@ -246,21 +246,21 @@ seed = 1                       # as every region of record
 [cases.bw_14mm_siemens]
 raw = "raw_14mm_siemens_20261119"
 image = "raw_green"               # the geometry image (owner 2026-11-16): Features' bilinear green on the raw grid at full resolution, the chrome detect's image
-sensor_characterisation = "fx3_sensor_characterisation"   # each frame read under its sensor model, as the chrome detect reads its photographs
+sensor_characterization = "fx3_sensor_characterization"   # each frame read under its sensor model, as the chrome detect reads its photographs
 gain = "auto"                     # as the 14 mm set of record, [cases.central30cm_14mm_siemens] (the decode's 99.99th-percentile rule)
 lens_coverage = "sensor"         # the lens lights the whole sensor, as the 14 mm set of record out of its housing
 
 [cases.bw_fisheye_siemens]
 raw = "raw_fisheye_siemens_20261119"
 image = "raw_green"               # the geometry image (owner 2026-11-16): Features' bilinear green on the raw grid at full resolution, the chrome detect's image
-sensor_characterisation = "fx3_sensor_characterisation"   # each frame read under its sensor model, as the chrome detect reads its photographs
+sensor_characterization = "fx3_sensor_characterization"   # each frame read under its sensor model, as the chrome detect reads its photographs
 gain = "auto"                     # as the fisheye set of record, [cases.fisheye30cm_siemens]
 lens_coverage = "image_region:fx3_fisheye_siemens_20261119"   # the fisheye's image circle lies inside the sensor: the set's measured region
 
 [cases.bw_tamron_siemens]
 raw = "raw_tamron_siemens_20261119"
 image = "raw_green"               # the geometry image (owner 2026-11-16): Features' bilinear green on the raw grid at full resolution, the chrome detect's image
-sensor_characterisation = "fx3_sensor_characterisation"   # each frame read under its sensor model, as the chrome detect reads its photographs
+sensor_characterization = "fx3_sensor_characterization"   # each frame read under its sensor model, as the chrome detect reads its photographs
 gain = "auto"                     # as the Tamron set of record, [cases.tamron17_siemens]
 lens_coverage = "sensor"         # the lens lights the whole sensor, as the Tamron's sets of record
 

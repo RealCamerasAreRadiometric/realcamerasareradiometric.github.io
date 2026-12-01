@@ -23,14 +23,14 @@ const PANORAMA_EXAMPLE_TABLES = ("name", "inputs", "compute", "decode", "registr
 of record and the frames' sensor record (the example reads it for the decode and, with `detection_image = "tone"`, for the
 detector: one record, stated once)."""
 const PANORAMA_EXAMPLE_INPUTS = (("inputs", "raw_dir") => "raw", ("inputs", "lens") => "lens",
-                                 ("decode", "sensor_characterisation") => "sensor_characterisation",
-                                 ("registration", "sensor_characterisation") => "sensor_characterisation")
+                                 ("decode", "sensor_characterization") => "sensor_characterization",
+                                 ("registration", "sensor_characterization") => "sensor_characterization")
 
 """
     load_panorama_vignetting_config(path) -> Dict
 
 A config of record of scripts/panorama_vignetting.jl: `[experiment]` (name "panorama_vignetting"), `[inputs]` `raw`, `lens` (the
-camera store of record, its camera bounded by the sensor) and `sensor_characterisation` (the frames' sensor record), `lens_coverage`
+camera store of record, its camera bounded by the sensor) and `sensor_characterization` (the frames' sensor record), `lens_coverage`
 (the sweep's lens coverage, src/image_region.jl: "sensor" or "image_region:<name>" of its `[image_regions]`, which the driver puts on
 the camera: `write_panorama_example_config`), `[example]`, the example's config less what the driver supplies
 (`PANORAMA_EXAMPLE_INPUTS`: a config that states one of those keys is refused), and `[expected]`, the registration's rotation-bundle
@@ -43,8 +43,8 @@ run keys need none). `[expected]` does not key the run: it is a statement checke
 """
 function load_panorama_vignetting_config(path::AbstractString)
     c = load_driver_config(path, "panorama_vignetting"; tables = ("experiment", "lens_coverage", "inputs", "image_regions", "example", "expected"))
-    VgtkCore.check_keys(c["inputs"], ("raw", "lens", "sensor_characterisation", (k for (_, t) in get(c, "image_regions", Dict()) for k in (t["input"],))...), "$path [inputs]")
-    foreach(k -> VgtkCore.required_key(c["inputs"], k, "$path [inputs]"), ("raw", "lens", "sensor_characterisation"))
+    VgtkCore.check_keys(c["inputs"], ("raw", "lens", "sensor_characterization", (k for (_, t) in get(c, "image_regions", Dict()) for k in (t["input"],))...), "$path [inputs]")
+    foreach(k -> VgtkCore.required_key(c["inputs"], k, "$path [inputs]"), ("raw", "lens", "sensor_characterization"))
     haskey(c, "lens_coverage") || throw(ArgumentError("$path: no lens_coverage — the sweep's coverage is stated: \"sensor\" or \"image_region:<name>\" (src/image_region.jl)"))
     check_lens_coverage(c, c["lens_coverage"], path)
     VgtkCore.check_keys(c["example"], PANORAMA_EXAMPLE_TABLES, "$path [example]")
@@ -145,8 +145,8 @@ decoded them under the learned camera's own sensor record: the sha256 it states 
 """
 function require_frames_decoded_as(inp, camera::RadiometricCamera.CalibratedCamera)
     want = camera.observation.sensor isa RadiometricCamera.SensorRecord ? camera.observation.sensor.sha256 : nothing
-    inp.sensor_characterisation_sha256 == want ||
-        throw(ArgumentError("the sweep's frames were decoded under the sensor record $(something(inp.sensor_characterisation_sha256, "none")), " *
+    inp.sensor_characterization_sha256 == want ||
+        throw(ArgumentError("the sweep's frames were decoded under the sensor record $(something(inp.sensor_characterization_sha256, "none")), " *
                             "the learned camera was calibrated under $(something(want, "none")): one record for both"))
     return nothing
 end
@@ -156,7 +156,7 @@ example's config, example_config.toml, and the camera it reads, `panorama_lens_f
 inputs the example reads and the sweep's lens coverage (`lens_coverage_key`: "sensor", or its image region's key)."""
 panorama_vignetting_product(cfg::AbstractDict) =
     driver_product("evaluate", Dict{String,Any}("experiment" => cfg["experiment"], "example" => cfg["example"],
-                                                "inputs" => inputs_record(cfg, ["raw", "lens", "sensor_characterisation"]),
+                                                "inputs" => inputs_record(cfg, ["raw", "lens", "sensor_characterization"]),
                                                 "lens_coverage" => lens_coverage_key(cfg, cfg["lens_coverage"]));
                    output = "example_config.toml")
 
@@ -184,7 +184,7 @@ end
 The example's config of the run `dir`: `[example]` of `cfg` with its inputs' paths resolved under data_root() (absolute: the example
 joins them to its data root, and an absolute path stays itself), written as `dir/example_config.toml`; the camera it reads is the
 sweep's ([`panorama_lens`](@ref): the camera of record with the sweep's lens coverage), written as `panorama_lens_file(dir)` (IO); the
-sensor record the frames are decoded under is the input `sensor_characterisation`, stated for the decode and for the detector. A
+sensor record the frames are decoded under is the input `sensor_characterization`, stated for the decode and for the detector. A
 `raw` input with a selection (`frames` | `exclude`) is handed over as its folder of links in `dir` (`selected_raw_dir`). The example
 writes its outputs into its own keyed products, never into `dir`.
 """
@@ -196,9 +196,9 @@ function write_panorama_example_config(cfg::AbstractDict, dir::AbstractString)
     VgtkIO.save(lens, Dict(Symbol(cfg["example"]["inputs"]["lens_camera"]) => panorama_lens(cfg));
                 provenance = (; camera = config_input(cfg, "lens"), lens_coverage = lens_coverage_path(cfg, cfg["lens_coverage"])))
     ex["inputs"]["lens"] = abspath(lens)
-    record = abspath(config_input(cfg, "sensor_characterisation"))
-    ex["decode"]["sensor_characterisation"] = record
-    ex["registration"]["sensor_characterisation"] = record
+    record = abspath(config_input(cfg, "sensor_characterization"))
+    ex["decode"]["sensor_characterization"] = record
+    ex["registration"]["sensor_characterization"] = record
     path = joinpath(dir, "example_config.toml")
     open(io -> TOML.print(io, ex; sorted = true), path, "w")
     return path

@@ -42,7 +42,7 @@ evaluate(p) = produce(p; product_records(DRIVER, CFG_PATH)...) do dir
     # the registration the example's run produced, read back by its settings' key (the frames from its decode cache)
     check_registration(CFG, example_registration(panorama_example_call(:load_config, path)).reg; where = "$CFG_PATH evaluate")
     Produced(; inputs = filter(!=(RadiometricCamera.SENSOR_LENS_COVERAGE),
-                               [config_input(CFG, "raw"), config_input(CFG, "lens"), config_input(CFG, "sensor_characterisation"),
+                               [config_input(CFG, "raw"), config_input(CFG, "lens"), config_input(CFG, "sensor_characterization"),
                                 lens_coverage_record(CFG, CFG["lens_coverage"]; what = "the sweep"), run]))
 end
 
