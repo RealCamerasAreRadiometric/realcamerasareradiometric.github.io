@@ -91,14 +91,6 @@ lazy = true
     sha256 = "af120fc067d4927c1dbee5aae62bd6910f253bb09d753f03523857582b7aa0c5"
     url = "https://zenodo.org/records/ZENODO_RC_SUPP/files/rc_raw_board_warping_april_board_fisheye_20261126.tar.gz?download=1"
 
-[rc_raw_board_warping_april_board_fisheye_same_names_20261126]
-git-tree-sha1 = "92ef2265c02f31eb1eb99a3a66f4c95e03216b13"
-lazy = true
-
-    [[rc_raw_board_warping_april_board_fisheye_same_names_20261126.download]]
-    sha256 = "2e6b409098806286b119143b259e5bde05de1108b9e69c0e1c4c04b93d878f4b"
-    url = "https://zenodo.org/records/ZENODO_RC_SUPP/files/rc_raw_board_warping_april_board_fisheye_same_names_20261126.tar.gz?download=1"
-
 [rc_raw_board_warping_april_board_tamron_20261126]
 git-tree-sha1 = "170769ca5547bf8327487f061e9a4a06dfdcedc8"
 lazy = true

@@ -25,10 +25,8 @@
 # another person and are never in a tier or a record, under any prefix or extension. Every entry of record excludes them by its
 # `!` globs; src/data.jl `private_photographs` is the one rule; scripts/make_artifacts.jl refuses to pack, and its --check mode a
 # staged tarball, that holds one; test/data_tests.jl checks every entry.
-# One exception, by path: the fisheye AprilGrid set of the board-warping session (2026-11-19) holds five OTHER photographs with the
-# same file names (the camera's file counter came round). They show the AprilGrid alone and are published (T. Harder 2026-11-24):
-# the entry rc_raw_board_warping_april_board_fisheye_same_names_20261126, whose filter lists their five paths and no glob
-# (src/data.jl SAME_NAME_PHOTOGRAPHS). The set's other 184 photographs are an entry under the rule as it is.
+# The fisheye AprilGrid set of the board-warping session (2026-11-19) holds five other photographs with the same file names (the
+# camera's file counter came round): the rule excludes them as well, so that set's entry holds its other 184 photographs.
 #
 # THE RETIRED TIERS (packed 2026-10-29 / 2026-11-02, `retired = true`, not required): the first cut, kept on a private Hugging Face
 # dataset (record `rc`); superseded by the tiers of record and read by no stage. Whether they are deleted from that dataset or kept
@@ -566,25 +564,7 @@ record = "rc_supp"
 tier = "rc_raw_photos"
 required = false
 what = "the raw photographs of paper-data/board-warping/april-board/fisheye (Sony FX3 ARW, as captured), one session folder of the author's published set"
-provenance = "184 of the 189 AprilGrid photographs (Sony ILME-FX3 ARW; EXIF lens \"DT 8mm F4 SAM\", f/10, 0.625 s, ISO 100) of the 1 m AprilGrid with the 8 mm fisheye, captured on 2026-11-19 in the board-warping session: the board in place for the session's three lenses. The set's other five photographs carry the file names of the excluded photographs and are the entry below"
-
-# The one entry without the file-level exclusions: its filter lists the five paths of src/data.jl SAME_NAME_PHOTOGRAPHS and no glob.
-[artifacts.rc_raw_board_warping_april_board_fisheye_same_names_20261126]
-kind = "tree"
-dir = "paper-data/board-warping/april-board/fisheye"
-filter = ["paper-data/board-warping/april-board/fisheye/DSC06045.ARW",
-          "paper-data/board-warping/april-board/fisheye/DSC06052.ARW",
-          "paper-data/board-warping/april-board/fisheye/DSC06053.ARW",
-          "paper-data/board-warping/april-board/fisheye/DSC06054.ARW",
-          "paper-data/board-warping/april-board/fisheye/DSC06055.ARW",
-          "!**/*DSC06045*/**", "!**/*DSC06052*/**", "!**/*DSC06053*/**", "!**/*DSC06054*/**", "!**/*DSC06055*/**"]
-files = 5
-mount = "data"
-record = "rc_supp"
-tier = "rc_raw_photos"
-required = false
-what = "the five photographs of paper-data/board-warping/april-board/fisheye (Sony FX3 ARW, as captured) whose file names the five excluded photographs also carry: the rest of that session folder"
-provenance = "the photographs DSC06045 and DSC06052 to DSC06055 of the fisheye AprilGrid set of the board-warping session, captured on 2026-11-19: the 1 m AprilGrid alone. The camera's file counter came round to the numbers of the five photographs excluded from the 14 mm Siemens-star session of 2026-11-03, which are other files in another folder and are in no tier (T. Harder 2026-11-24; src/data.jl SAME_NAME_PHOTOGRAPHS)"
+provenance = "184 of the 189 AprilGrid photographs (Sony ILME-FX3 ARW; EXIF lens \"DT 8mm F4 SAM\", f/10, 0.625 s, ISO 100) of the 1 m AprilGrid with the 8 mm fisheye, captured on 2026-11-19 in the board-warping session: the board in place for the session's three lenses. The set's other five photographs carry the file names of the excluded photographs: the rule excludes them (src/data.jl private_photographs)"
 
 [artifacts.rc_raw_board_warping_april_board_tamron_20261126]
 kind = "tree"
