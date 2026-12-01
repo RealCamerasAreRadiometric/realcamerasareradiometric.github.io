@@ -427,15 +427,8 @@ end
 
 """The camera (with the re-assembled grid lens), the poses, the material, the surface and the lighting from a grid-problem variable
 vector (as `_extract_variables`): the bundle's `decode` and the per-iteration callback's."""
-function _extract_variables_grid(f::CalibrationData, θ::CalibrationParameters, vars::Vector, idx)
-    lens0 = θ.camera.geometric::GridLike
-    ap = vars[idx.aperture]::ApertureVar
-    lens_new = _assemble_lens(lens0, vars, idx.patches)
-    mv = vars[idx.material]::MaterialVar
-    camera = _with_estimate(θ.camera, lens_new, VgtkCore.model(vars[idx.focus]::_FocusBlock), ap.r, VgtkCore.model(vars[idx.vignetting]::VgtkCore.LinearSubspaceManifold))
-    poses = [VgtkCore.model(vars[k]::VgtkCore.LeftRigidManifold6{Float64}) for k in idx.poses]
-    return camera, poses, mv.mat, mv.surface, (vars[idx.lighting]::LightingVar).light
-end
+_extract_variables_grid(f::CalibrationData, θ::CalibrationParameters, vars::Vector, idx) =
+    _decode_lm_variables(θ, vars, idx, _assemble_lens(θ.camera.geometric::GridLike, vars, idx.patches))
 
 """
     _lm_tiles!(f, θ; stops, damping, patch = GRID_PATCH, kwargs...) -> FitResult

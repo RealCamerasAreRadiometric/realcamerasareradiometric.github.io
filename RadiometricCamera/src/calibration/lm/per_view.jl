@@ -799,11 +799,16 @@ _trial_vectors(p) = (p.variables, p.varnext)
 The camera, the poses, the material, the surface and the lighting encoded in a per-view variable vector (non-mutating): the bundle's
 `decode` (its `block_result`) and the per-iteration callback's.
 """
-function _extract_variables(f::CalibrationData, θ::CalibrationParameters, vars::Vector, idx)
-    lens_new = VgtkCore.with_model(geometric(θ), VgtkCore.model(vars[idx.distortion]::_LensBlock))
+_extract_variables(f::CalibrationData, θ::CalibrationParameters, vars::Vector, idx) =
+    _decode_lm_variables(θ, vars, idx, VgtkCore.with_model(geometric(θ), VgtkCore.model(vars[idx.distortion]::_LensBlock)))
+
+# The decode both LMs share (`_extract_variables`, `_extract_variables_grid`), given the geometric camera each re-assembles from its
+# own lens blocks: the state's camera with its four estimated parts replaced (`_with_estimated_parts`), the poses, the material, the
+# surface and the lighting.
+function _decode_lm_variables(θ::CalibrationParameters, vars::Vector, idx, lens)
     mv = vars[idx.material]::MaterialVar
-    camera = _with_estimate(θ.camera, lens_new, VgtkCore.model(vars[idx.focus]::_FocusBlock), (vars[idx.aperture]::ApertureVar).r,
-                            VgtkCore.model(vars[idx.vignetting]::VgtkCore.LinearSubspaceManifold))
+    camera = _with_estimated_parts(θ.camera, lens, VgtkCore.model(vars[idx.focus]::_FocusBlock), (vars[idx.aperture]::ApertureVar).r,
+                                   VgtkCore.model(vars[idx.vignetting]::VgtkCore.LinearSubspaceManifold))
     poses = [VgtkCore.model(vars[k]::VgtkCore.LeftRigidManifold6{Float64}) for k in idx.poses]
     return camera, poses, mv.mat, mv.surface, (vars[idx.lighting]::LightingVar).light
 end

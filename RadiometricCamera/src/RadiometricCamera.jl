@@ -93,7 +93,7 @@ using VisualRadiometryToolkitCore: EnvironmentLight, SphericalHarmonicMap, coeff
 using VisualRadiometryToolkitCore: AbstractVignetting, NoVignetting, TensorProductVignetting, RadialVignetting, VIGNETTING_TAGS,
                                    coefficient_jacobian, control_points, with_control_points, n_control_points   # the vignetting fields (their centre is `VgtkCore.center`)
 using VisualRadiometryToolkitCore: RadiometricCameraModel, with_vignetting, chief_ray, center_of_projection, aperture_direction   # the radiometric camera, its geometric camera's chief ray, the back-projection from the aperture on a camera's parts
-using VisualRadiometryToolkitCore: with_geometric, with_focus, with_aperture_radius, BroadbandSensitivity   # a camera's parts replaced, the others kept (`_with_estimate`); the default spectral sensitivity (the one a record holds)
+using VisualRadiometryToolkitCore: with_geometric, with_focus, with_aperture_radius, BroadbandSensitivity   # a camera's parts replaced, the others kept (`_with_estimated_parts`); the default spectral sensitivity (the one a record holds)
 using VisualRadiometryToolkitCore: Focus, FocusSpline                                           # the focus surface: the sensor-grid thin plate spline
 using VisualRadiometryToolkitCore: sensor_position, luma_image, SensorQuadrature, ApertureQuadrature, sensor_samples, sensor_sample,
                                    aperture_sample, aperture_weight, aperture_border_sample, n_disc, n_border              # the sensor domain and the quadrature rules

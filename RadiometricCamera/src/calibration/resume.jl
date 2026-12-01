@@ -34,7 +34,7 @@ function load_state_into!(f::CalibrationData, θ::CalibrationParameters, sst, na
     light_ok = size(coefficients(sst.light)) == size(coefficients(θ.light))
     light_ok && (θ.light = sst.light)
     vig_ok = _same_field(c.vignetting, θ.camera.vignetting) && light_ok
-    θ.camera = _with_estimate(θ.camera, lens, c.focus, c.aperture_radius, vig_ok ? c.vignetting : θ.camera.vignetting)   # the run's other parts kept (a state records the four)
+    θ.camera = _with_estimated_parts(θ.camera, lens, c.focus, c.aperture_radius, vig_ok ? c.vignetting : θ.camera.vignetting)   # the run's other parts kept (a state records the four)
     return vig_ok, light_ok
 end
 

@@ -15,8 +15,9 @@ package's too, as at the stack moves of 0.8.0 and 0.4.0. No calibration number m
   (`_extract_variables`, `_extract_variables_grid`: the bundle's `decode` and the per-iteration callback's) and a loaded state
   (`load_state_into!`) rebuilt the camera positionally from its four estimated parts, which reset a fifth part, the spectral
   sensitivity, to its default. They now replace the four parts of the incoming camera with VisualRadiometryToolkitCore's
-  replacers (`with_geometric`, `with_focus`, `with_aperture_radius`, `with_vignetting`; one internal function, `_with_estimate`),
-  and every other part is kept. The start composes its camera from a geometric camera, which has no spectral sensitivity: it takes
+  replacers (`with_geometric`, `with_focus`, `with_aperture_radius`, `with_vignetting`; one internal function, `_with_estimated_parts`),
+  and every other part is kept. The two LMs' decodes, which restated one another but for the lens, are one
+  (`_decode_lm_variables`, given the lens each re-assembles). The start composes its camera from a geometric camera, which has no spectral sensitivity: it takes
   the default, as before.
 - **Breaking: a record refuses a camera whose spectral sensitivity is not the default.** The camera body of
   `rc/radiometric_camera/v3.1` and `rc/calibration_state/v3.1` (`save_radiometric_camera`, `save_state`) holds the four parts, and

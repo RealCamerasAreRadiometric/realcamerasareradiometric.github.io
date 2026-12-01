@@ -16,7 +16,8 @@ makedocs(;
     modules = [RadiometricCamera],
     authors = "Ties Harder <TiesHarder@icloud.com>",
     sitename = "RadiometricCamera.jl",
-    # api/pipeline.html measures 149.6 KiB (2026-11-19), above the default warning size of 100 KiB and below the hard 200 KiB.
+    # api/pipeline.html measures 172.6 KiB (2026-12-01, 0.5.0: run_sensor's and the record writers' docstrings), above the default
+    # warning size of 100 KiB and below the hard 200 KiB; split the page before it reaches 200 KiB.
     # Served under the project page at /docs/: canonical names that URL; plain .html page URLs (prettyurls = false) resolve the
     # same from a file:// preview, any static server and GitHub Pages; the edit links point at main's RadiometricCamera/docs/src
     # (Documenter takes the source paths relative to the git root).
@@ -24,7 +25,7 @@ makedocs(;
         canonical = "https://realcamerasareradiometric.github.io/docs/",
         prettyurls = false,
         edit_link = "main",
-        size_threshold_warn = 160 * 2^10,
+        size_threshold_warn = 180 * 2^10,
     ),
     # The docs gates: every public docstring is in the manual, the doctests and the @example blocks run, every external link
     # resolves, and nothing is warnonly — a warning fails the build. That every public name HAS a docstring is

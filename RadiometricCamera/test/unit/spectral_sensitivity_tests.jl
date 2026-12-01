@@ -1,5 +1,5 @@
 # A camera's spectral sensitivity (VisualRadiometryToolkitCore's fifth part of a `RadiometricCameraModel`) is not estimated by the
-# calibration: every rebuild of the camera from an estimate keeps it (`_with_estimate`), and a record, which holds the default,
+# calibration: every rebuild of the camera from an estimate keeps it (`_with_estimated_parts`), and a record, which holds the default,
 # refuses a camera with another rather than dropping it.
 
 @testitem "spectral sensitivity: a camera's part the calibration does not estimate survives its rebuilds" setup = [RCFixtures] begin
