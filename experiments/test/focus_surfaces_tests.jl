@@ -180,7 +180,7 @@ end
             @test nxy == (nx, ny) && all(isfinite, D)
             for (i, j) in ((1, 1), (nx, 1), (17, 23), (nx, ny))
                 p = SVector((i - 0.5) * spacing, (j - 0.5) * spacing)             # sample (i − 1, j − 1), counted from 0
-                @test SVector(X[i, j], Y[i, j], Z[i, j]) == RC.𝔣(model, p) && D[i, j] == 1 / RC.t̂(model, p)
+                @test SVector(X[i, j], Y[i, j], Z[i, j]) == VrtkCore.focus_point(model, p) && D[i, j] == 1 / VrtkCore.inverse_focus_distance(model, p)
             end
             @test maximum(abs.(sqrt.(X .^ 2 .+ Y .^ 2 .+ Z .^ 2) .- D)) < 1e-12     # a central camera: the point lies at its focus distance
             @test minimum(D) < maximum(D) - 0.1                                   # the focus distance grows across the sensor
