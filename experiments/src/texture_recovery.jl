@@ -50,7 +50,7 @@ const TEXTURE_TABLES = ("experiment", "inputs", "prepare", "upstream", "poses", 
 `ToleranceStops`, the table rule's `[<algorithm>.stops]`)."""
 const TEXTURE_CONFIG_VERSIONS = VgtkCore.ConfigVersions("RadiometricCamera experiments: texture_recovery",
     VgtkCore.ConfigMigration(; tables = ["experiment", "inputs", "prepare", "upstream", "poses", "texture", "report", "figures", "render", "folds",
-                                         "compare", "_locations"],
+                                         "compare", "bands", "_locations"],
                              renames = ["texture.cgls_max_iter" => "cgls.stops.max_iter", "texture.cgls_rtol" => "cgls.stops.rtol"]);
     tables = [TEXTURE_TABLES..., "_locations"])
 "The keys of `[cgls.stops]`: Core's `ToleranceStops` of the page's CGLS solves."

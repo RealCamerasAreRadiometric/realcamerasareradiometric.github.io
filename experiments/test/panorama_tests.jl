@@ -152,7 +152,7 @@ end
     end
 end
 
-# The rotation bundle's termination as this project checks it (its Core ReturnCode, the registration's bundle_return_code;
+# The rotation bundle's termination as this project checks it (its Core ReturnCode, the retcode of the registration's bundle_fit;
 # src/panorama_example.jl check_bundle_retcode, check_registration; every panorama_vignetting config's [expected] bundle). The
 # bundle itself is PanoramaStitching's own test (refine_rotations), not restated here.
 @testitem "rotation bundle termination: the expected ReturnCode of each panorama config, checked against the recorded one" default_imports = false begin
@@ -165,22 +165,24 @@ end
     import VisualGeometryToolkitCore as VgtkCore
 
     # the stage's comparison: a match returns, a mismatch either way is an error naming both, an earlier release's outcome is refused by name
-    @test check_bundle_retcode(string(VgtkCore.ReturnCode.Success), "Success"; reason = "r") === nothing
-    @test check_bundle_retcode("MaxIters", "MaxIters"; reason = "r") === nothing
+    RC_ = VgtkCore.ReturnCode
+    @test check_bundle_retcode(RC_.Success, "Success"; reason = "r") === nothing
+    @test check_bundle_retcode(RC_.MaxIters, "MaxIters"; reason = "r") === nothing
     m(f) = try f(); "" catch e; sprint(showerror, e) end
-    s = m(() -> check_bundle_retcode("Stalled", "Success"; reason = "inside the circle", where = "cfg evaluate"))
+    s = m(() -> check_bundle_retcode(RC_.Stalled, "Success"; reason = "inside the circle", where = "cfg evaluate"))
     @test occursin("Stalled", s) && occursin("Success", s) && occursin("inside the circle", s)
-    @test !isempty(m(() -> check_bundle_retcode("Success", "MaxIters"; reason = "corners")))
+    @test !isempty(m(() -> check_bundle_retcode(RC_.Success, "MaxIters"; reason = "corners")))
     for retired in ("converged", "not_run", "nonfinite_start")
-        @test occursin("no VisualGeometryToolkitCore ReturnCode", m(() -> check_bundle_retcode("Success", retired; reason = "x")))
+        @test occursin("no VisualGeometryToolkitCore ReturnCode", m(() -> check_bundle_retcode(RC_.Success, retired; reason = "x")))
     end
-    @test occursin("states no termination record", m(() -> check_bundle_retcode("Success", "unrecorded"; reason = "x")))
+    @test occursin("states no termination record", m(() -> check_bundle_retcode(RC_.Success, "unrecorded"; reason = "x")))
     # check_registration reads the termination record of the registration itself (the example's `registration(...)` result, its keyed
     # product): a converged registration as expected is accepted; a non-converged one, against a config expecting Success, is refused
     cfg = Dict{String, Any}("expected" => Dict{String, Any}("bundle" => "Success", "reason" => "the Tamron's corners dropped at the start"),
                             "example" => Dict{String, Any}("registration" => Dict{String, Any}("execution_provider" => "cuda")))
     onp(p) = Dict{String, Any}("descriptor" => Dict{String, Any}("execution_provider" => p), "matcher" => Dict{String, Any}("execution_provider" => p))
-    converged = (; bundle_return_code = "Success", bundle_stop_rule = "GradientTolerance", bundle_dropped_start = 3, loma = onp("cuda"))
+    fit(rc) = (; retcode = rc, stop_rule = VgtkCore.CostDecrease)   # a registration's bundle_fit: its termination record
+    converged = (; bundle_fit = fit(RC_.Success), bundle_dropped_start = 3, loma = onp("cuda"))
     @test check_registration(cfg, converged; where = "t") === nothing
     # LoMa on another provider than the config states (a CUDA run that fell back to the CPU) is refused, naming both
     e = m(() -> check_registration(cfg, (; converged..., loma = onp("cpu")); where = "t"))
@@ -188,9 +190,9 @@ end
     e = m(() -> check_registration(cfg, (; converged..., loma = Dict{String, Any}("descriptor" => Dict{String, Any}("execution_provider" => "cuda"),
                                                                                   "matcher" => Dict{String, Any}("execution_provider" => "cpu"))); where = "t"))
     @test occursin("matcher", e)
-    for rc in ("MaxIters", "Stalled", "Failure")
-        e = m(() -> check_registration(cfg, (; converged..., bundle_return_code = rc); where = "t"))
-        @test occursin(rc, e) && occursin("Success", e)
+    for rc in (RC_.MaxIters, RC_.Stalled, RC_.Failure)
+        e = m(() -> check_registration(cfg, (; converged..., bundle_fit = fit(rc)); where = "t"))
+        @test occursin(string(rc), e) && occursin("Success", e)
     end
     cfg["expected"]["bundle"] = "MaxIters"                              # and an expected cap the registration did not reach
     @test occursin("Success", m(() -> check_registration(cfg, converged; where = "t")))
@@ -254,13 +256,13 @@ end
     # the registration's result: the fields of the named tuple `registration` returns
     ret = last(filter(x -> x.head === :return && x.args[1] isa Expr && x.args[1].head === :tuple, exprs(definition(ex, :registration))))
     fields = Set(Symbol[a.args[1] for a in only(ret.args[1].args).args if a isa Expr && a.head === :kw])
-    @test issubset([:rotations, :bundle_return_code, :loma], fields)
+    @test issubset([:rotations, :bundle_fit, :loma], fields)
     # the fields the drivers read of it: `reg.<field>` and `R.reg.<field>`
     isreg(x) = x === :reg || (x isa Expr && x.head === :. && x.args[2] == QuoteNode(:reg))
     sources = [projectdir("scripts", "panorama_stitching.jl"), projectdir("scripts", "panorama_vignetting.jl"), srcdir("panorama_example.jl")]
     used = Set(Symbol[x.args[2].value for f in sources for x in exprs(Meta.parseall(read(f, String)))
                       if x.head === :. && length(x.args) == 2 && x.args[2] isa QuoteNode && isreg(x.args[1])])
-    @test :rotations in used && :bundle_return_code in used && issubset(used, fields)
+    @test :rotations in used && :bundle_fit in used && issubset(used, fields)
     # the example's functions take what the drivers hand them: fit a candidate's V held fixed, the registration its log, the decode
     # its masks, the lens the raw grid's size; the decode's result states the frames' sensor record
     @test :vignetting in keywords(definition(ex, :fit))

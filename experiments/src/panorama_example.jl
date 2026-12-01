@@ -35,7 +35,7 @@ camera store of record, its camera bounded by the sensor) and `sensor_characteri
 the camera: `write_panorama_example_config`), `[example]`, the example's config less what the driver supplies
 (`PANORAMA_EXAMPLE_INPUTS`: a config that states one of those keys is refused), and `[expected]`, the registration's rotation-bundle
 termination every config states (no default): `bundle`, the name of the VisualGeometryToolkitCore `ReturnCode` the bundle records
-(its registration's `bundle_return_code`; `"MaxIters"` when `[example.registration] bundle_max_iter = 0`, PanoramaStitching's record
+(the `retcode` of its registration's `bundle_fit`; `"MaxIters"` when `[example.registration] bundle_max_iter = 0`, PanoramaStitching's record
 of a bundle that runs no solve), and its `reason`. A retired key of `[example.registration]` is refused by name — with its successor
 — at load, by PanoramaStitching's one public list (`PanoramaStitching.refuse_retired_registration`; a config without that table: an
 `ArgumentError`), so a config with a retired key neither plans nor keys a run; the example itself is not loaded (the plans and the
@@ -70,31 +70,28 @@ end
 """
     expected_bundle_retcode(name; where) -> ReturnCode.T
 
-The `ReturnCode` a config's `[expected] bundle` names ([`recorded_retcode`](@ref)): an `ArgumentError` naming `where` for a name that
-is not one (an outcome Symbol of an earlier release: `"converged"`, `"not_run"`) or that states no record (`"unfinished"`,
-`"unrecorded"`).
+The `ReturnCode` a config's `[expected] bundle` names: a VisualGeometryToolkitCore `ReturnCode` by its name (`core_retcode`). An
+`ArgumentError` naming `where` for a name that states no termination record (`"unfinished"`, `"unrecorded"`) or is no Core
+`ReturnCode` — an outcome of an earlier release (`"converged"`, `"not_run"`), which a record may still hold (`recorded_retcode` reads
+those) but a config of record states by its Core name.
 """
 function expected_bundle_retcode(name::AbstractString; where::AbstractString)
-    rc = try
-        recorded_retcode(name)
-    catch err
-        err isa ArgumentError || rethrow()
-        throw(ArgumentError("$where bundle = \"$name\": $(err.msg)"))
-    end
-    rc === nothing && throw(ArgumentError("$where bundle = \"$name\" states no termination record (a Core ReturnCode name: \"Success\", …)"))
+    name in ("unfinished", "unrecorded") && throw(ArgumentError("$where bundle = \"$name\" states no termination record (a Core ReturnCode name: \"Success\", …)"))
+    rc = core_retcode(name)
+    rc === nothing && throw(ArgumentError("$where bundle = \"$name\": no VisualGeometryToolkitCore ReturnCode (one of $(join(repr.(string.(instances(VgtkCore.ReturnCode.T))), ", ")))"))
     return rc
 end
 
 """
     check_bundle_retcode(retcode, expected; reason, where = "") -> Nothing
 
-A run's rotation-bundle termination (`retcode`: its registration's `bundle_return_code`, the name of PanoramaStitching's
-bundle `ReturnCode`) against the config's `[expected] bundle` (a `ReturnCode` name, [`expected_bundle_retcode`](@ref)) and its
+A run's rotation-bundle termination (`retcode`: the `retcode` of its registration's `bundle_fit`, PanoramaStitching's bundle
+termination record) against the config's `[expected] bundle` (a `ReturnCode` name, [`expected_bundle_retcode`](@ref)) and its
 `reason`: an error naming both when they differ — a bundle expected to succeed that does not, and an expected failure that succeeds
 or ends otherwise, are both errors.
 """
-function check_bundle_retcode(retcode::AbstractString, expected::AbstractString; reason::AbstractString, where::AbstractString = "")
-    expected_bundle_retcode(expected; where = "$where [expected]") == recorded_retcode(retcode) && return nothing
+function check_bundle_retcode(retcode::VgtkCore.ReturnCode.T, expected::AbstractString; reason::AbstractString, where::AbstractString = "")
+    expected_bundle_retcode(expected; where = "$where [expected]") == retcode && return nothing
     error("$where: the rotation bundle's termination is \"$retcode\" but [expected] bundle = \"$expected\" ($reason) — " *
           "the registration is not the one the config records; fix the input or state the new termination and its reason")
 end
@@ -104,12 +101,13 @@ end
 
 The registration `reg` of a run (PanoramaStitching's example `registration(C, inp, lens)`: its result, the keyed record of the
 example's product, never a side file) against `cfg`'s `[expected]` ([`check_bundle_retcode`](@ref)): the bundle's termination record
-(`bundle_return_code`, Core's `ReturnCode` by name) must be the one the config states, and LoMa must have run on the provider the
-config states (`[example.registration] execution_provider`): the record's `loma` provenance, descriptor and matcher, names the
-provider actually used (Features' `loma_provenance`). A mismatch — a run on the CPU when the config states "cuda" — is an error.
+(`bundle_fit`, Core's `FitResult` without its estimate: its `retcode`) must be the one the config states, and LoMa must have run on
+the provider the config states (`[example.registration] execution_provider`): the record's `loma` provenance, descriptor and
+matcher, names the provider actually used (Features' `loma_provenance`). A mismatch — a run on the CPU when the config states
+"cuda" — is an error.
 """
 function check_registration(cfg::AbstractDict, reg; where::AbstractString)
-    check_bundle_retcode(String(reg.bundle_return_code), cfg["expected"]["bundle"]; reason = cfg["expected"]["reason"], where)
+    check_bundle_retcode(reg.bundle_fit.retcode, cfg["expected"]["bundle"]; reason = cfg["expected"]["reason"], where)
     want = String(cfg["example"]["registration"]["execution_provider"])
     for part in ("descriptor", "matcher")
         got = String(reg.loma[part]["execution_provider"])
