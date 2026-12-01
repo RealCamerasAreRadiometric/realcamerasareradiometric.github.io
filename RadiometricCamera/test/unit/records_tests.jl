@@ -319,9 +319,12 @@ end
     cc = RC.CalibratedCamera(camera, RC.ObservationModel(RC.NoSensorRecord(), RC.Photosites(), :G), RC.RenderSettings())
     body_keys = ("camera", "aperture", "focus", "vignetting", "spectral_sensitivity")
     plain(p) = JSON.parsefile(p; dicttype = Dict{String, Any})
-    # the same camera: every part bit for bit (`radius`: the aperture radius's comparison; a length written again from metres is ≤ 2 ulp)
-    same(a, b; radius = ===) = a.geometric == b.geometric && a.focus == b.focus && radius(a.aperture_radius, b.aperture_radius) &&
-                               a.vignetting == b.vignetting && a.spectral_sensitivity === b.spectral_sensitivity
+    # the same camera: every field of every part bit for bit, recursively (a grid lens's lattice too, which `==` compares by identity);
+    # `radius` the aperture radius's comparison (a length written again from metres is ≤ 2 ulp)
+    eq(a, b) = a === b || typeof(a) == typeof(b) && (a isa Number ? isequal(a, b) : a isa AbstractArray ? size(a) == size(b) && all(eq.(a, b)) :
+                                                     isstructtype(typeof(a)) && all(f -> eq(getfield(a, f), getfield(b, f)), fieldnames(typeof(a))))
+    same(a, b; radius = ===) = all(f -> eq(getfield(a, f), getfield(b, f)), (:geometric, :focus, :vignetting, :spectral_sensitivity)) &&
+                               radius(a.aperture_radius, b.aperture_radius)
     ulp2(a, b) = abs(a - b) <= 2 * eps(b)
     mktempdir() do dir
         # the record's camera body is the body of VisualRadiometryToolkitIO's vrtk/radiometric_camera file, key for key
