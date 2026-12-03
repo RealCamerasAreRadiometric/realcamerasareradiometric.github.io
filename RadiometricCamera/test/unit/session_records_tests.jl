@@ -1,5 +1,6 @@
 # A calibration session read from its VisualGeometryToolkitIO records (`load_session`): the fixture session of three training views of
-# test/fixtures/lenssim_fisheye3 (CaliBlobs' records of the BlobBoards session on board 291). Checked against the records themselves,
+# the fixture lenssim_fisheye3 (the lazy artifact rc_test_fixtures, `lenssim_fixture`; CaliBlobs' records of the BlobBoards session on
+# board 291). Checked against the records themselves,
 # read independently here through VisualGeometryToolkitIO: the chart model is the camera record's pixel camera, the board is the target's
 # canvas texture (its rectangle and its image), the scene's world is the target's frame, and every view maps the board's points to where
 # the trajectory record maps them.
@@ -8,7 +9,7 @@
     using StaticArrays, LinearAlgebra
     import VisualGeometryToolkitCore as VgtkCore
     import VisualGeometryToolkitIO as VgtkIO
-    fix = joinpath(@__DIR__, "..", "fixtures", "lenssim_fisheye3")
+    fix = lenssim_fixture()                             # the lazy artifact rc_test_fixtures
     rec = joinpath(fix, "session_io")
     mktempdir() do imgs
         # the trajectory names the session's images train_0k.png: the fixture's training views lsc_vk_ref.png
@@ -56,7 +57,7 @@ end
     import VisualGeometryToolkitIO as VgtkIO
     import PNGFiles
     using ImageCore: RGB, N0f16
-    fix = joinpath(@__DIR__, "..", "fixtures", "lenssim_fisheye3")
+    fix = lenssim_fixture()                             # the lazy artifact rc_test_fixtures
     rec = joinpath(fix, "session_io")
     K0 = SMatrix{3, 3, Float64}(VgtkIO.load(VgtkCore.CameraModel, joinpath(rec, "camera.json")).intrinsics.K)
     checker(n) = isodd(floor(Int, 9 * n[1]) + floor(Int, 9 * n[2])) ? 0.8 : 0.2

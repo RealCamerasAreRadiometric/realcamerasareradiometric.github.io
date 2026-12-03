@@ -30,11 +30,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # One version: the compat floor (julia = "1.13") is also the newest release it admits until 1.14 is released, so '1' is it.
+        # Two platforms: macOS (Apple silicon) found what Linux did not (General #178313's review: RC 0.6.1).
         version:
-          - '1.13'      # the compat floor (julia = "1.13")
-          - '1'         # the newest release the compat admits (the same 1.13 until 1.14 is released)
+          - '1'
         os:
           - ubuntu-latest
+          - macos-latest
     env:
       # A hosted runner has no GPU: no `:gpu` run (the suite also skips it by itself without a functional CUDA device).
       RC_TEST_GPU: '0'
@@ -47,13 +49,19 @@ jobs:
       - uses: julia-actions/julia-buildpkg@v1
         with:
           project: RadiometricCamera
+      # Coverage instrumentation on Linux only: on macOS the suite runs as a user runs it (General #178313's review: the SizedArray
+      # aliasing error it found on macOS did not occur under --code-coverage=user).
       - uses: julia-actions/julia-runtest@v1
         with:
           project: RadiometricCamera
+          coverage: ${{ matrix.os == 'ubuntu-latest' }}
+      # Coverage from the Linux run only.
       - uses: julia-actions/julia-processcoverage@v1
+        if: matrix.os == 'ubuntu-latest'
         with:
           directories: RadiometricCamera/src,RadiometricCamera/ext
       - uses: codecov/codecov-action@v5
+        if: matrix.os == 'ubuntu-latest'
         with:
           files: lcov.info
           use_oidc: true

@@ -1,0 +1,11 @@
+# The test suite's large fixtures, outside the registered tree (RC 0.6.1): a lazy artifact, installed on demand by the tests
+# (VisualGeometryToolkitCore's `install_artifact`), never by `Pkg.add`. Contents: lenssim_fisheye3/ (README there).
+# The tarball is a GitHub release asset of this repository under the non-version tag rc-test-fixtures-1 (TagBot's vX.Y.Z
+# releases untouched). A new fixture set is a new tag and a new tarball: its url, git-tree-sha1 and sha256 here.
+[rc_test_fixtures]
+git-tree-sha1 = "1645445b2e378a49c57c609afddf9f18d6a38dcc"
+lazy = true
+
+    [[rc_test_fixtures.download]]
+    url = "https://github.com/RealCamerasAreRadiometric/realcamerasareradiometric.github.io/releases/download/rc-test-fixtures-1/rc_test_fixtures-1.tar.gz"
+    sha256 = "a35fa9db6fae70f483088c5121f56a00301c9a33db1ebd45a34d993d4620d6d4"

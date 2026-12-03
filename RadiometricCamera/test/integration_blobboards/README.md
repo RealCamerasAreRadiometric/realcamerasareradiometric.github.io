@@ -15,14 +15,15 @@ bash test/integration_blobboards/run_integration_tests.sh --with-pkg-tests    # 
 Every invocation writes into a fresh `work/run-<time>/` (git-ignored; `work/latest` points at it): the scratch files of every stage, `logs/<stage>.log`. Nothing is deleted. The golden file (`golden/session_fisheye3.json`)
 and the stack it was recorded on (`golden/recorded_stack.txt`) are versioned.
 
-Fixture: `test/fixtures/lenssim_fisheye3/` (README there) — three synthetic fisheye views of blob board 291 (`v1`–`v3`, the
+Fixture: `lenssim_fisheye3/` (README there), the package's lazy artifact `rc_test_fixtures` (`Artifacts.toml`; 28 MB, a
+release asset of this repository, installed on first use by VisualGeometryToolkitCore's `install_artifact`; the script resolves it) — three synthetic fisheye views of blob board 291 (`v1`–`v3`, the
 session input), the rendered board-UV truth of those and of three held-out views (`val1`–`val3`), the manifest with the true
 poses, and the board-291 export. Plus `test/fixtures/blobboards_256/`, the package test suite's 256² pattern.
 
 ## What is checked, stage by stage
 
 **C `test_session_outputs.jl`** (the harness env `test/integration_blobboards/Project.toml`, a member of the repository's workspace, resolved in the one root Manifest; until 2026-10-29 `experiments/`) — RadiometricCamera on the session RECORDS, the stack's
-interface: `test/fixtures/lenssim_fisheye3/session_io/` holds VisualGeometryToolkitIO's `camera.json` (cameras/v4, COLMAP pixels),
+interface: the fixture's `session_io/` holds VisualGeometryToolkitIO's `camera.json` (cameras/v4, COLMAP pixels),
 `targets_1.json` (rig/v6: board 291 with its canvas and texture), `target_poses.json` and `trajectory_1.json`, written once
 (2026-10-28) by CaliBlobs' `scripts/migrate_rc_session.jl` (caliblobs-rc-sessions f178276, BlobBoards blobboards-rc-sessions
 68b4854) from the BlobBoards session export of the three training views (rc-baseline work/run-20261026-135120/session_out).

@@ -145,7 +145,10 @@
         cd(rel) do
             mkpath("out")
             f = RC.write_pipeline_config("out", RC.pipeline_options(Dict("io" => Dict("out" => "out")))...)
-            @test first(RC.pipeline_options(f)).io.out == abspath("out") && RC._writer_config(joinpath(rel, "out", "grid.json")) == abspath(f)
+            # compared as real paths: macOS's mktempdir() is under the symlinked /var (/private/var), which pwd() resolves
+            @test realpath(first(RC.pipeline_options(f)).io.out) == realpath("out")
+            w = RC._writer_config(joinpath(rel, "out", "grid.json"))
+            @test w isa AbstractString && realpath(w) == realpath(f)
         end
         # every grid the pipeline writes is a valid start (review finding 1: a saved initialization and a crashed run's checkpoint
         # held grid.json / grid_ckpt.json without their region): the pipeline's one grid writer, `_save_run_grid`, writes the region

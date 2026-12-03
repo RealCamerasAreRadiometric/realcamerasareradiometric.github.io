@@ -29,6 +29,7 @@ The package itself reads no environment variable. The suite and its harnesses re
 | `RC_TEST_PRECOMPILE_ONLY` | `test/runtests.jl` | `1` loads and caches the test environment and runs no item; `check` reports stale caches |
 | `VGTK_RAW_TEST_FILE` | the RAW-decoding items | a RAW photograph to decode; without it the checks that need one are recorded as broken (`@test_skip`) |
 | `CUDA_VISIBLE_DEVICES` | CUDA.jl | the device the `:gpu` items see |
+| `VGTK_ARTIFACT_STORE` | VisualGeometryToolkitCore's `install_artifact` | where the test fixture artifact `rc_test_fixtures` is installed (default: the depot; a cluster job whose depot is node-local sets it) |
 | `RC_MIG_FIX`, `RC_MIG_WORK`, `RC_MIG_GOLDEN`, `RC_MIG_RECORD`, `RC_MIG_REFINE`, `RC_MIG_REFINE_ITERATIONS`, `RC_MIG_VIEWS` | `test/integration_blobboards/` | the integration harness's fixture, work directory and modes (its scripts' headers) |
 | `GOLDEN_OLD_STACK` | `test/regression/` | records the board-space golden from the package before the second migration (record only) |
 

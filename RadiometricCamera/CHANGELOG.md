@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.6.1
+
+A patch for General's review of the registration (JuliaRegistries/General#178313): what `Pkg.add("RadiometricCamera")`
+installs, and the macOS run. No API change, no record change, no calibration number moves.
+
+- **CUDA is a weak dependency.** CUDA.jl moved from `[deps]` to `[weakdeps]`, the trigger of `RadiometricCameraCUDAExt`, as
+  VisualGeometryToolkitCore declares its own: installing RadiometricCamera no longer installs CUDA.jl and its GPU stack. A GPU
+  needs CUDA.jl in the caller's environment (`pkg> add CUDA`, as the installation always said) and `using CUDA` before the first
+  call. `rc_backend("gpu")` loads the vendor package by its package identity (`GPU_VENDOR_PACKAGES` holds `Base.PkgId`s,
+  `Base.require`) when the environment has it, else takes the CPU path it took without a GPU (the warning, or with
+  `fallback = false` the refusal, which now names `pkg> add CUDA`). The package's quality item gates Aqua's `test_stale_deps`,
+  which CUDA used to fail.
+- **The large test fixture is a lazy artifact.** `test/fixtures/lenssim_fisheye3` (28 MB: twelve OpenEXR truth maps, three
+  views and board 291's export) left the package tree for the lazy artifact `rc_test_fixtures` (`Artifacts.toml`; a release
+  asset of the repository under the tag `rc-test-fixtures-1`, git-tree-sha1 `1645445b…`), byte for byte the files 0.6.0
+  committed. The session-records items fetch it on first use through VisualGeometryToolkitCore's `install_artifact`
+  (`lenssim_fixture()`, RCFixtures; sha256 and tree hash checked), as does the BlobBoards integration harness
+  (`run_integration_tests.sh`); `Pkg.add` never downloads it. The registered tree (`git archive` of `RadiometricCamera/`)
+  falls from 34.5 MB to 3.7 MB.
+- **A temporary directory compared as a real path** (`grid_io_tests.jl`): macOS's `mktempdir()` is under the symlinked `/var`,
+  so the writer's `io.out` and config path are compared with `realpath` on both sides.
+- **CI runs Linux and macOS** on Julia `1` (the version axis `1.13` / `1` ran one 1.13 twice); coverage is collected and
+  uploaded from the Linux run only, and the macOS run is not instrumented.
+- Not fixed here: the review's seven macOS errors (`ArgumentError` from `Base.unaliascopy` of a `StaticArrays.SizedArray`) come
+  from NLLSsolver's Hessian accumulation (`updatesymA!`: `block(A, i, j, …) .+= view(a, …)`, a `SizedMatrix` over a view of its
+  dense block matrix), reached through VisualGeometryToolkitCore's LM; RadiometricCamera hands it a plain `Matrix{Float64}`.
+
 ## 0.6.0
 
 A feature minor, not breaking: the camera body of RadiometricCamera's records is VisualRadiometryToolkitIO's, and the records

@@ -27,9 +27,10 @@ end
     Aqua.test_piracies(RadiometricCamera)
     Aqua.test_persistent_tasks(RadiometricCamera)
     Aqua.test_undocumented_names(RadiometricCamera)
-    # not gated (recorded at the RC 0.11.0 baseline): test_ambiguities (2 between RC's methods and the stack's), test_stale_deps
-    # (CUDA: a hard dependency only the extension reads — its move to [weakdeps] needs the device resolver's vendor load moved to the
-    # driver; a follow-up)
+    # every [deps] package is loaded by the package (RC 0.6.1: CUDA, read only by the extension, is a [weakdeps] trigger, and
+    # `rc_backend` loads it by its package identity from the caller's environment)
+    Aqua.test_stale_deps(RadiometricCamera)
+    # not gated (recorded at the RC 0.11.0 baseline): test_ambiguities (2 between RC's methods and the stack's)
 end
 
 @testitem "quality: no duplication (check_duplication)" begin

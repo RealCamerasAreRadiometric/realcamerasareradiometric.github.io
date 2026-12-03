@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # MIGRATION TESTS for the BlobBoards stack and VisualGeometryCore (README.md next to this file). Stages, in order:
 #   C  test_session_outputs.jl     (harness env)       RadiometricCamera on the session RECORDS (VisualGeometryToolkitIO; written once by
-#                                                      CaliBlobs' scripts/migrate_rc_session.jl into test/fixtures/lenssim_fisheye3/session_io),
+#                                                      CaliBlobs' scripts/migrate_rc_session.jl into the fixture's session_io/; the fixture
+#                                                      lenssim_fisheye3 is the package's lazy artifact rc_test_fixtures),
 #                                                      held-out truth
 #   D  test_vgc_contract.jl        (harness env)       the VisualGeometryCore contract of the ray-tracing code (no BlobBoards)
 #   E  Pkg.test()                  (package env)       the full package suite, only with --with-pkg-tests
@@ -15,7 +16,11 @@ set -u
 RC=$(cd "$(dirname "$0")/../.." && pwd); cd "$RC"
 export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-1}
 M=test/integration_blobboards; HARNESS=test/integration_blobboards   # stages C, D: its Project.toml
-FIX=test/fixtures/lenssim_fisheye3; VIEWS="v1,v2,v3"
+# the fixture lenssim_fisheye3: the package's lazy artifact rc_test_fixtures (Artifacts.toml), installed on first use by Core's install_artifact
+FIX=$(julia --startup-file=no --project=$HARNESS -e 'import RadiometricCamera, VisualGeometryToolkitCore as C
+  print(joinpath(C.install_artifact("rc_test_fixtures", joinpath(pkgdir(RadiometricCamera), "Artifacts.toml")), "lenssim_fisheye3"))') ||
+  { echo "the fixture artifact rc_test_fixtures could not be installed (see above)"; exit 2; }
+VIEWS="v1,v2,v3"
 RECORD=0; PKGTESTS=0
 while [ $# -gt 0 ]; do
   case $1 in
@@ -39,7 +44,7 @@ for need in "$FIX/manifest.json" "$FIX/lsc_v1_ref.png" "$FIX/gtrays/board_v1_uv.
 done
 log "run folder $RUN"
 
-stage C_consumers env RC_MIG_FIX="$RC/$FIX" RC_MIG_VIEWS=$VIEWS RC_MIG_RECORD=$RECORD julia --project=$HARNESS $M/test_session_outputs.jl
+stage C_consumers env RC_MIG_FIX="$FIX" RC_MIG_VIEWS=$VIEWS RC_MIG_RECORD=$RECORD julia --project=$HARNESS $M/test_session_outputs.jl
 
 stage D_vgc_contract julia --project=$HARNESS $M/test_vgc_contract.jl
 

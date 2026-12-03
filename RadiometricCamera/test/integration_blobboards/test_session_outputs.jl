@@ -1,8 +1,8 @@
 #!/usr/bin/env julia
 # MIGRATION TEST, stage C (the harness environment test/integration_blobboards/Project.toml): what RadiometricCamera does with a calibration session, read from
 # the stack's records — VisualGeometryToolkitIO's camera.json (cameras/v4), targets_1.json (rig/v6: board 291 with its canvas and
-# texture), target_poses.json and trajectory_1.json — of the fixture session (3 training views of test/fixtures/lenssim_fisheye3, a
-# LensSim fisheye render of blob board 291 with rendered board-UV truth). The records are test/fixtures/lenssim_fisheye3/session_io,
+# texture), target_poses.json and trajectory_1.json — of the fixture session (3 training views of the fixture lenssim_fisheye3, the lazy artifact rc_test_fixtures, a
+# LensSim fisheye render of blob board 291 with rendered board-UV truth). The records are the fixture's session_io/,
 # written once by CaliBlobs' scripts/migrate_rc_session.jl from the BlobBoards session export of this fixture (README there):
 #   1 camera.json → the division camera as Core's pixel camera (Division)                                                vs golden
 #   3 the grid init sampled from that camera (Core's quasi-interpolation, `GridStart`) vs the division camera

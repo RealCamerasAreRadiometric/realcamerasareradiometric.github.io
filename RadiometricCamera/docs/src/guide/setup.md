@@ -27,7 +27,9 @@ julia +1.13 --project=RadiometricCamera -e 'using Pkg; Pkg.instantiate()'
 | a calibration session (VisualGeometryToolkitIO records and the photographs) | [Calibrate a camera](calibrating.md) on one's own camera |
 | the published data of the experiments | the paper's experiments, the example walkthrough `examples/radiometric_calibration.jl` and the end-to-end checks of [Check a change](testing.md#Check-a-change); not the package tests |
 
-The package tests need no data: their fixtures are committed under `test/fixtures/`.
+The package tests need no data of the experiments. Their small fixtures are committed under `test/fixtures/`; the large one,
+`lenssim_fisheye3` (28 MB of renders and their truth), is the package's lazy artifact `rc_test_fixtures` (`Artifacts.toml`, a
+release asset of the repository), which the tests download on first use, so `Pkg.add` never fetches it.
 
 ## Data
 
