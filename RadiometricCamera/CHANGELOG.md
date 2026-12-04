@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.2
+
+- **Julia 1.13.4 or newer** (`julia = "1.13.4"`, was `"1.13"`). On Julia 1.13.0 (macOS, Apple silicon) seven test items error
+  with `ArgumentError` from `Base.unaliascopy` of a `StaticArrays.SizedArray`, raised in NLLSsolver 5.3.4's `updatesymA!`
+  under the LM routes (General #178313's review). The same suite on the same runner passes on Julia 1.13.4 (16285 pass,
+  3 broken), so the floor is the oldest Julia the suite passes on. The docs, benchmark, integration and experiments
+  environments carry the same floor. No API change, no record change.
+
 ## 0.6.1
 
 A patch for General's review of the registration (JuliaRegistries/General#178313): what `Pkg.add("RadiometricCamera")`

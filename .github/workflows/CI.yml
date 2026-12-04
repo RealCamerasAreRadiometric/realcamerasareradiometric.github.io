@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One version: the compat floor (julia = "1.13") is also the newest release it admits until 1.14 is released, so '1' is it.
+        # One version: the compat floor (julia = "1.13.4") is also the newest release it admits until 1.14 is released, so '1' is it.
         # Two platforms: macOS (Apple silicon) found what Linux did not (General #178313's review: RC 0.6.1).
         # A manual run (workflow_dispatch) can pick another Julia version and runner list.
         version:

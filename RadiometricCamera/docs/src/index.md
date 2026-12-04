@@ -50,7 +50,7 @@ pkg> registry add https://github.com/prittjam/CauRegistry.jl
 pkg> add RadiometricCamera VisualGeometryToolkitCore VisualRadiometryToolkitCore CUDA
 ```
 
-Julia 1.13 or later. A CUDA GPU is the default device once `using CUDA` has loaded its package; without a functional one
+Julia 1.13.4 or later. A CUDA GPU is the default device once `using CUDA` has loaded its package; without a functional one
 every entry point runs on the CPU, much more slowly, and warns once that it does (KernelAbstractions' `backend = CPU()` chooses the CPU without the
 warning).
 

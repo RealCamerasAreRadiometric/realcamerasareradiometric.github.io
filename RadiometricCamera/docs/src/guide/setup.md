@@ -22,7 +22,7 @@ julia +1.13 --project=RadiometricCamera -e 'using Pkg; Pkg.instantiate()'
 
 | piece | needed for |
 |---|---|
-| Julia 1.13 | everything |
+| Julia 1.13.4 | everything |
 | a CUDA GPU with ≥ 20 GiB free (optional) | the `:gpu` test items ([Run the tests](testing.md)) and fast refinements; the CPU backend runs everything, more slowly (`JULIA_NUM_THREADS=auto`: it is multithreaded over pixels) |
 | a calibration session (VisualGeometryToolkitIO records and the photographs) | [Calibrate a camera](calibrating.md) on one's own camera |
 | the published data of the experiments | the paper's experiments, the example walkthrough `examples/radiometric_calibration.jl` and the end-to-end checks of [Check a change](testing.md#Check-a-change); not the package tests |

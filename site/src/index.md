@@ -73,7 +73,7 @@ accurately estimated.
 
 ## Install
 
-RadiometricCamera requires Julia 1.13 or later. It is registered in [CauRegistry](https://github.com/prittjam/CauRegistry.jl)
+RadiometricCamera requires Julia 1.13.4 or later. It is registered in [CauRegistry](https://github.com/prittjam/CauRegistry.jl)
 and will move to Julia's General registry; the Visual Geometry Toolkit and Visual Radiometry Toolkit packages it builds on are
 in General. Add General first, since CauRegistry alone cannot resolve those dependencies:
 

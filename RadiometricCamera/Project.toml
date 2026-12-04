@@ -1,6 +1,6 @@
 name = "RadiometricCamera"
 uuid = "7c1f0a52-9d3e-4b6a-9f1e-3d2a8c5b7e01"
-version = "0.6.1"
+version = "0.6.2"
 authors = ["Ties Harder <TiesHarder@icloud.com>"]
 
 [workspace]
@@ -78,7 +78,7 @@ VisualGeometryToolkitFeatures = "0.10"
 VisualGeometryToolkitIO = "0.12"
 VisualRadiometryToolkitCore = "0.3.0"
 VisualRadiometryToolkitIO = "0.2.0"
-julia = "1.13"
+julia = "1.13.4"
 
 [extras]
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
