@@ -11,6 +11,13 @@ on:
       - 'site/**'
   pull_request:
   workflow_dispatch:
+    inputs:
+      julia:
+        description: 'Julia version to test (e.g. 1.13.0), for checking a platform/version-specific failure'
+        default: '1'
+      os:
+        description: 'Runners, as a JSON list'
+        default: '["ubuntu-latest", "macos-latest"]'
 
 concurrency:
   # Skip intermediate builds: always.
@@ -32,11 +39,10 @@ jobs:
       matrix:
         # One version: the compat floor (julia = "1.13") is also the newest release it admits until 1.14 is released, so '1' is it.
         # Two platforms: macOS (Apple silicon) found what Linux did not (General #178313's review: RC 0.6.1).
+        # A manual run (workflow_dispatch) can pick another Julia version and runner list.
         version:
-          - '1'
-        os:
-          - ubuntu-latest
-          - macos-latest
+          - ${{ inputs.julia || '1' }}
+        os: ${{ fromJSON(inputs.os || '["ubuntu-latest", "macos-latest"]') }}
     env:
       # A hosted runner has no GPU: no `:gpu` run (the suite also skips it by itself without a functional CUDA device).
       RC_TEST_GPU: '0'
