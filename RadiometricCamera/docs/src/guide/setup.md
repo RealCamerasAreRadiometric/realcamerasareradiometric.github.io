@@ -4,7 +4,7 @@
 CurrentModule = RadiometricCamera
 ```
 
-The package installs as the [Installation](../index.md#Installation) says: Julia's General registry first, then CauRegistry, which holds the package.
+The package installs as the [Installation](../index.md#Installation) says: from Julia's General registry.
 This page is for what the package does not install: the hardware a calibration runs on, and the data of the experiments.
 
 ## Clone
