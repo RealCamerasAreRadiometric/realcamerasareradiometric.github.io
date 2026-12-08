@@ -1,6 +1,10 @@
 # RadiometricCamera.jl
 
 [![CI](https://github.com/RealCamerasAreRadiometric/realcamerasareradiometric.github.io/actions/workflows/CI.yml/badge.svg)](https://github.com/RealCamerasAreRadiometric/realcamerasareradiometric.github.io/actions/workflows/CI.yml)
+[![Docs](https://img.shields.io/badge/docs-realcamerasareradiometric.github.io-blue.svg)](https://realcamerasareradiometric.github.io/docs/)
+[![Coverage](https://codecov.io/gh/RealCamerasAreRadiometric/realcamerasareradiometric.github.io/branch/main/graph/badge.svg)](https://codecov.io/gh/RealCamerasAreRadiometric/realcamerasareradiometric.github.io)
+
+[![CI](https://github.com/RealCamerasAreRadiometric/realcamerasareradiometric.github.io/actions/workflows/CI.yml/badge.svg)](https://github.com/RealCamerasAreRadiometric/realcamerasareradiometric.github.io/actions/workflows/CI.yml)
 [![Coverage](https://codecov.io/gh/RealCamerasAreRadiometric/realcamerasareradiometric.github.io/branch/main/graph/badge.svg)](https://codecov.io/gh/RealCamerasAreRadiometric/realcamerasareradiometric.github.io)
 [![Docs](https://img.shields.io/badge/docs-online-blue.svg)](https://realcamerasareradiometric.github.io/docs/)
 
