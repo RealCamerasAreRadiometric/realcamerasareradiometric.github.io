@@ -16,11 +16,11 @@ The code, the experiments and the manuscript of the paper *Real Cameras are Radi
 | `paper/` | the manuscript (`main.tex`, paper and supplement); `make` builds `build/main.pdf`, `build/paper.pdf` and `build/supp.pdf` |
 | `site/` | the project page (below) |
 
-Install the package from Julia's General registry (Julia 1.13.4 or later):
-
 ```julia-repl
 pkg> add RadiometricCamera
 ```
+
+RadiometricCamera requires Julia 1.13.4 or later. It and every dependency are in Julia's General registry.
 
 Only `RadiometricCamera/` is installed; the experiments and the manuscript are not downloaded with it. To run the experiments,
 clone the repository and instantiate both environments:

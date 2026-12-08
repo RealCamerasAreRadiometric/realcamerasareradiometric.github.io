@@ -14,14 +14,12 @@ Radiometry Toolkit's VisualRadiometryToolkitCore and VisualRadiometryToolkitIO.
 
 ## Installation
 
-RadiometricCamera is registered in Julia's General registry, as are the Visual Geometry Toolkit and Visual Radiometry
-Toolkit packages it builds on. Add the package, the two stack packages and CUDA.jl that the example uses:
-
 ```julia-repl
 pkg> add RadiometricCamera VisualGeometryToolkitCore VisualRadiometryToolkitCore CUDA
 ```
 
-Julia 1.13.4 or later. A CUDA GPU is the default device once `using CUDA` has loaded its package; without a functional one
+RadiometricCamera requires Julia 1.13.4 or later. It and every dependency are in Julia's General registry. The line also
+adds the two stack packages and CUDA.jl that the example loads. A CUDA GPU is the default device once `using CUDA` has loaded its package; without a functional one
 every entry point runs on the CPU, much more slowly, and warns once that it does (KernelAbstractions' `backend = CPU()` chooses the CPU without the
 warning).
 

@@ -71,14 +71,14 @@ naturally and directly extends generative scene models beyond multi-view geometr
 multi-view radiometric ones, where phenomena such as lighting and attenuation can be
 accurately estimated.
 
-## Install
-
-RadiometricCamera requires Julia 1.13.4 or later. It is registered in Julia's General registry, as are the
-Visual Geometry Toolkit and Visual Radiometry Toolkit packages it builds on:
+## Installation
 
 ```julia-repl
 pkg> add RadiometricCamera VisualGeometryToolkitCore VisualRadiometryToolkitCore CUDA
 ```
+
+RadiometricCamera requires Julia 1.13.4 or later. It and every dependency are in Julia's General registry. The line also
+adds the two stack packages and CUDA.jl that the example loads.
 
 ## Getting started
 
